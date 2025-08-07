@@ -1,0 +1,58 @@
+# --- Stage 1: Builder for GPU ---
+FROM nvidia/cuda:12.1.1-cudnn8-runtime-ubuntu22.04 AS builder
+
+# CUDA + NVIDIA container setup
+ENV NVIDIA_VISIBLE_DEVICES=all
+ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility
+ENV DEBIAN_FRONTEND=noninteractive
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
+
+# Install Python, pip, and dependencies
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+    python3.11 python3.11-venv python3-pip \
+    build-essential libpq-dev && \
+    ln -s /usr/bin/python3.11 /usr/bin/python && \
+    rm -rf /var/lib/apt/lists/*
+
+# Set working directory and install Python dependencies
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir -r requirements.txt
+
+# --- Stage 2: Final Production Image for GPU ---
+FROM nvidia/cuda:12.1.1-cudnn8-runtime-ubuntu22.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
+
+# Set working directory
+WORKDIR /code
+
+# Install Python in runtime image
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends python3.11 && \
+    ln -s /usr/bin/python3.11 /usr/bin/python && \
+    rm -rf /var/lib/apt/lists/*
+
+# Create non-root user for security
+RUN useradd --create-home appuser && \
+    chown -R appuser:appuser /code
+
+# Copy Python environment from builder
+COPY --from=builder /usr/local/lib/python3.11 /usr/local/lib/python3.11
+COPY --from=builder /usr/local/bin /usr/local/bin
+COPY --from=builder /usr/local/include /usr/local/include
+COPY --from=builder /usr/local/share /usr/local/share
+
+# Copy source code
+COPY ./src /code/src
+
+# Set non-root user
+USER appuser
+
+# Start GPU-specific Celery worker
+CMD ["celery", "-A", "src.worker:app", "worker", "-Q", "gpu_tasks", "--loglevel=INFO", "--concurrency=1"]
