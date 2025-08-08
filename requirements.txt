@@ -1,2 +1,6 @@
 celery
 redis
+# worker/requirements.txt
+pydantic>=2.0
+# other dependencies...
+pydantic-settings>=2.0
