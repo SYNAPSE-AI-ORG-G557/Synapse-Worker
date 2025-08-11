@@ -42,19 +42,21 @@ class MockDatabaseService(IDatabaseService):
             return JobStatus.model_validate_json(job_json)
         return None
 
-    async def update_job_status(self, job_id: uuid.UUID, status: JobStateEnum) -> JobStatus:
+    async def update_job_status(self, job_id: uuid.UUID, status: JobStateEnum, result: dict | None = None) -> JobStatus:
         print(f"MOCK_DB (Redis): Updating job {job_id} to status {status.value}...")
         job = await self.get_job_by_id(job_id)
         if job:
             job.status = status
             job.updated_at = datetime.now(timezone.utc)
             job.history.append(f"Status updated to {status.value}")
+            if result:
+                job.result = result
             self.redis_client.set(self._get_job_key(job_id), job.model_dump_json())
             return job
         raise ValueError("Job not found in Redis")
 
     # Synchronous methods for Celery worker (sync context)
-    def update_job_status_sync(self, job_id: uuid.UUID, status: JobStateEnum) -> JobStatus:
+    def update_job_status_sync(self, job_id: uuid.UUID, status: JobStateEnum, result: dict | None = None) -> JobStatus:
         print(f"MOCK_DB (Redis): (sync) Updating job {job_id} to status {status.value}...")
         job_json = self.redis_client.get(self._get_job_key(job_id))
         if job_json:
@@ -62,6 +64,11 @@ class MockDatabaseService(IDatabaseService):
             job.status = status
             job.updated_at = datetime.now(timezone.utc)
             job.history.append(f"Status updated to {status.value}")
+            # --- THIS IS THE FIX ---
+            # If a result is passed in, store it on the job object.
+            if result:
+                job.result = result
+            # ---------------------
             self.redis_client.set(self._get_job_key(job_id), job.model_dump_json())
             return job
         raise ValueError("Job not found in Redis")
