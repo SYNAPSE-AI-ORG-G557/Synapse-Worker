@@ -3,28 +3,31 @@ FROM python:3.11-slim-bookworm
 # Environment variables
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
+ENV PYTHONPATH=/code/src:$PYTHONPATH  
 
-# Install build dependencies + useful dev tools (optional)
+# Install build dependencies and cleanup apt lists to reduce image size
 RUN apt-get update && \
     apt-get install -y --no-install-recommends build-essential libpq-dev vim less && \
     rm -rf /var/lib/apt/lists/*
 
-# Set working directory
+# Set working directory inside container
 WORKDIR /code
 
-# Copy dependencies files and install packages
+# Copy only requirements.txt first for caching install step
 COPY requirements.txt .
+
+# Upgrade pip and install dependencies from requirements.txt
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
-# Copy source code
+# Copy your source code into the image
 COPY ./src /code/src
 
-# Optionally, expose ports if your app or celery monitor uses any (usually celery doesn't)
-# EXPOSE 5555
+# Optional: debug - list all files in /code/src during build to verify structure
+RUN ls -lR /code/src
 
-# Use root user for easy permission in dev
+# Use root user (optional, but usually default in slim images)
 # USER root
 
-# Default command to run celery worker with info logs
-CMD ["celery", "-A", "src.worker:app", "worker", "--loglevel=INFO", "--logfile=/code/celery.log"]
+# Default command to start celery worker, with correct app name and log level
+CMD ["celery", "-A", "src.worker:app", "worker", "--loglevel=INFO"]
