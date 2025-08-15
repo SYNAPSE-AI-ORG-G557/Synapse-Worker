@@ -46,7 +46,7 @@ class Settings(BaseSettings):
             scheme="redis",
             host=info.data["REDIS_HOST"],
             port=info.data["REDIS_PORT"],
-            path=f"/{info.data['REDIS_DB']}",
+            path=f"{info.data['REDIS_DB']}",
         ))
 
     # ---------------- Celery ----------------
