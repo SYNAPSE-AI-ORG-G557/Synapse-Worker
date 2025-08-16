@@ -1,0 +1,181 @@
+{
+  "timestamp": "2025-08-16T14:12:22.852623",
+  "metrics": {
+    "total_cases": 21,
+    "passed_cases": 15,
+    "total_time": 67.56106519699097,
+    "avg_time": 3.2171935808090937,
+    "start_time": 1755353475.2701879
+  },
+  "results": [
+    {
+      "id": 1,
+      "query": "What is the project deadline?",
+      "response": "The project deadline is August 30, 2025, with final submissions due before 5 PM on that date.",
+      "status": "PASSED",
+      "time": "2.12s",
+      "passed": true
+    },
+    {
+      "id": 2,
+      "query": "Summarize the discussion about AI assistant architecture.",
+      "response": "The AI assistant architecture necessitates a system capable of supporting three distinct roles: child, parent, and admin.  The system will incorporate emotion/context analysis capabilities and utilize a multi-level memory system comprised of Redis, PostgreSQL, and Neo4j.  A real-time backend is planned using FastAPI and WebSockets. Deployment will leverage Docker and CI/CD pipelines, with monitoring handled by ELK and security ensured through AES-256 encryption.",
+      "status": "PASSED",
+      "time": "1.53s",
+      "passed": true
+    },
+    {
+      "id": 3,
+      "query": "Who are the key team members working on backend and workers?",
+      "response": "The key team member working on the backend and Celery workers is Vikram.  He is responsible for the FastAPI backend and Celery worker integration, and owns the overall worker + backend unification plan.  Other team members are involved in frontend, database, and orchestration, but their specific roles regarding the backend and workers are not detailed.",
+      "status": "PASSED",
+      "time": "1.35s",
+      "passed": true
+    },
+    {
+      "id": 4,
+      "query": "Explain in one sentence what our AI assistant is doing overall.",
+      "response": "Our AI assistant functions as a modular monolith integrating API and worker pipelines, leveraging context retention, emotion detection, and large language model (LLM) capabilities to perform multiple roles.",
+      "status": "PASSED",
+      "time": "0.90s",
+      "passed": true
+    },
+    {
+      "id": 5,
+      "query": "Summarize the key design decisions for the AI assistant in bullet points.",
+      "response": "Key design decisions for the AI assistant:\n\n* **Architectural Approach:** Modular monolith architecture.\n* **Backend Framework:** FastAPI with WebSocket support for real-time communication.\n* **Short-Term Memory (STM):** Redis, utilized for short-term memory and Pub/Sub channels.\n* **Long-Term Memory (LTM):** PostgreSQL with pgvector.\n* **Knowledge Graph:** Neo4j for entity-relationship reasoning.\n* **Background Task Processing:** Celery workers, separated into CPU and GPU queues for task distribution (GPU for embedding generation and model inference; CPU for orchestration).\n* **Deployment:** Docker containers.\n* **Continuous Integration/Continuous Delivery (CI/CD):** Implemented for continuous delivery.\n* **User Roles:** Child, Parent, and Admin roles with role-based access control.\n* **Security:** AES-256 encryption, JWT-based authentication.\n* **Monitoring and Observability:** ELK stack.",
+      "status": "PASSED",
+      "time": "2.75s",
+      "passed": true
+    },
+    {
+      "id": 6,
+      "query": "What is the project deadline and submission cutoff time?",
+      "response": "The official project deadline is **August 30, 2025**, with submissions due before **5 PM IST**.  While earlier drafts mentioned a September 1, 2025 deadline, and an internal Slack message suggested a midnight submission cutoff, these were not confirmed in the official communication.  Therefore, the definitive deadline is August 30, 2025 at 5 PM IST.",
+      "status": "PASSED",
+      "time": "1.44s",
+      "passed": true
+    },
+    {
+      "id": 7,
+      "query": "Who is responsible for backend, workers, and deployment?",
+      "response": "Backend, workers, and deployment responsibilities are divided among three individuals:\n\n* **Vikram:** Is responsible for integrating FastAPI with Redis, PostgreSQL, and Celery workers.  He also owns the backend and worker unification plan.  This indicates responsibility for the core backend functionality and the Celery worker processes.\n\n* **Sonia:** Manages infrastructure, including Dockerfiles, GPU worker setup, and orchestration in Kubernetes. This encompasses the deployment aspect, specifically the containerization, GPU worker configuration, and orchestration within the Kubernetes cluster.\n\n* **Raj:** While Raj's responsibilities focus on database aspects (database migrations, schema evolution, and PostgreSQL optimization with pgvector), his work is crucial for the backend's functionality.  However, his role is primarily database-focused, not encompassing the broader backend or worker management.",
+      "status": "PASSED",
+      "time": "1.88s",
+      "passed": true
+    },
+    {
+      "id": 8,
+      "query": "Summarize both the technical stack and the team responsibilities in one paragraph.",
+      "response": "The AI assistant's technical stack comprises a modular monolith architecture using a FastAPI backend, Redis for caching and short-term memory (STM), PostgreSQL with pgvector for long-term memory (LTM), and Neo4j for graph reasoning.  Celery workers are divided into CPU and GPU tasks, containerized with Docker, managed via CI/CD pipelines, secured with AES-256 encryption and JWT authentication, and monitored by ELK.  Team responsibilities are divided as follows: Vikram leads backend and worker integration; Sonia manages Docker, infrastructure, and the GPU pipeline; Akhil develops the React frontend and integrates CI/CD; and Raj manages PostgreSQL, migrations, and vector indexing.",
+      "status": "PASSED",
+      "time": "-0.76s",
+      "passed": true
+    },
+    {
+      "id": 9,
+      "query": "How do we handle user authentication?",
+      "response": "User authentication is handled using JSON Web Tokens (JWTs) with role-based access control.  Each JWT includes the user's role (child, parent, or admin) and expires after 24 hours.",
+      "status": "PASSED",
+      "time": "0.89s",
+      "passed": true
+    },
+    {
+      "id": 10,
+      "query": "What happens if I submit after 5 PM on August 30?",
+      "response": "Submissions after 5 PM IST on August 30, 2025 will be penalized 10% per day.  However, Vikram mentioned in Slack a potential one-hour grace period *if* you notify in advance.  Note that this grace period is not guaranteed.",
+      "status": "PASSED",
+      "time": "1.55s",
+      "passed": true
+    },
+    {
+      "id": 11,
+      "query": "Explain the GPU worker setup",
+      "response": "The GPU worker setup utilizes NVIDIA T4 GPUs with CUDA 12.1.  These workers are responsible for two key functions: embedding generation using the text2vec model and Large Language Model (LLM) inference.  The number of active GPU worker instances dynamically adjusts based on the length of the Celery queue.  This autoscaling mechanism maintains a minimum of one instance and a maximum of eight instances during peak usage periods.",
+      "status": "PASSED",
+      "time": "1.22s",
+      "passed": true
+    },
+    {
+      "id": 12,
+      "query": "How does the knowledge graph work?",
+      "response": "Neo4j's knowledge graph utilizes a graph database structure.  Information is represented using *nodes*, which stand for entities such as users or concepts.  The relationships between these entities are depicted by *edges*, which are annotated with timestamps to indicate when the relationship occurred.  These nodes and edges are manipulated and queried using the *Cypher* query language.",
+      "status": "PASSED",
+      "time": "1.33s",
+      "passed": true
+    },
+    {
+      "id": 13,
+      "query": "What monitoring tools do we use?",
+      "response": "We use the ELK stack for monitoring.  This consists of Elasticsearch for log storage, Logstash for log processing, and Kibana for visualization of the data.  Alerts are triggered when CPU usage reaches 80% or when 5xx errors occur.",
+      "status": "PASSED",
+      "time": "1.12s",
+      "passed": true
+    },
+    {
+      "id": 14,
+      "query": "Who handles database performance optimization?",
+      "response": "Raj handles database performance optimization, specifically PostgreSQL performance tuning and query optimization.  He is also responsible for managing pgvector indexes to ensure efficient similarity search within the database.",
+      "status": "PASSED",
+      "time": "3.48s",
+      "passed": true
+    },
+    {
+      "id": 15,
+      "query": "What security measures are implemented?",
+      "response": "The implemented security measures include:\n\n* **Data encryption at rest:**  AES-256 encryption is used for all data.\n* **Data encryption in transit:** TLS 1.3 is used to secure data transmission.\n* **Authentication:** JWT (JSON Web Tokens) are employed for authentication, coupled with RBAC (Role-Based Access Control) for authorization.\n* **Regular security audits:**  Periodic security audits are conducted to identify and address vulnerabilities.",
+      "status": "PASSED",
+      "time": "2.60s",
+      "passed": true
+    },
+    {
+      "id": 16,
+      "query": "tell me about the project",
+      "response": "I encountered a critical error and could not generate a response.",
+      "status": "FAILED",
+      "time": "7.13s",
+      "passed": false
+    },
+    {
+      "id": 17,
+      "query": "Wha is the projcet dealine?",
+      "response": "I encountered a critical error and could not generate a response.",
+      "status": "FAILED",
+      "time": "8.37s",
+      "passed": false
+    },
+    {
+      "id": 18,
+      "query": "Who is in charge of deployment and what is the deadline?",
+      "response": "I encountered a critical error and could not generate a response.",
+      "status": "FAILED",
+      "time": "5.76s",
+      "passed": false
+    },
+    {
+      "id": 19,
+      "query": "What is the project deadline?",
+      "response": "I encountered a critical error and could not generate a response.",
+      "status": "FAILED",
+      "time": "8.59s",
+      "passed": false
+    },
+    {
+      "id": 20,
+      "query": "What is the project deadline?",
+      "response": "I encountered a critical error and could not generate a response.",
+      "status": "FAILED",
+      "time": "8.04s",
+      "passed": false
+    },
+    {
+      "id": 21,
+      "query": "Find the name of the person responsible for the database.",
+      "response": "I encountered a critical error and could not generate a response.",
+      "status": "FAILED",
+      "time": "6.26s",
+      "passed": false
+    }
+  ],
+  "pass_rate": 71.42857142857143
+}
