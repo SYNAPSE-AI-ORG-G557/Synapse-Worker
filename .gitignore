@@ -1,0 +1,7 @@
+
+# Ignore model/cache
+hf_cache/
+models/
+*.onnx
+*.bin
+*.pt
