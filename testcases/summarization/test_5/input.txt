@@ -1,0 +1,8 @@
+Formatting & special characters: 
+- Mathematical symbols: ∀x∈ℝ, x² ≥ 0
+- Currency symbols: $100, €85, ¥12000
+- Emojis: AI is cool 😎🤖🚀
+- Punctuation: "Don't forget!", she said. (Parenthetical remarks)
+- Code elements: <div class="container">Content</div>
+- URLs: https://example.com/path?query=param
+- Hashtags: #AI #MachineLearning

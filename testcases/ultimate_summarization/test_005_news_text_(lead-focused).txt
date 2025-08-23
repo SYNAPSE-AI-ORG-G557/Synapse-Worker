@@ -1,0 +1,42 @@
+TEST 005: News Text (Lead-focused)
+============================================================
+
+Configuration: news_optimized
+Original Words: 270
+Summary Words: 185
+Compression Ratio: 31.5%
+Processing Time: 0.175s
+Test Result: ✅ PASS: Key news elements preserved and extractive
+Extractive Check: ✅ PASS
+
+----------------------------------------
+ORIGINAL TEXT:
+----------------------------------------
+Breaking news from the technology sector shows unprecedented growth in artificial intelligence investments. According to industry reports released today, venture capital funding for AI startups reached $15.2 billion in Q4 2024, representing a 52% increase compared to the same period last year.
+
+The surge is being driven by major tech companies through strategic acquisitions and internal R&D investments. Google announced $3.2 billion in new AI initiatives this quarter, while Microsoft committed $2.8 billion to AI infrastructure development. Amazon also revealed plans for a $2.1 billion investment in autonomous systems.
+
+Market analysts from Goldman Sachs predict this trend will continue through 2025, with the global AI market expected to reach $210 billion next year. Healthcare and autonomous vehicles are leading adoption sectors, accounting for 35% of total investments.
+
+However, regulatory concerns are mounting across multiple jurisdictions. The European Union is finalizing new AI governance frameworks scheduled for implementation in mid-2025. Privacy advocates have expressed concerns about potential misuse of AI technologies in surveillance applications.
+
+"This is just the beginning of the AI revolution," said Dr. Sarah Chen, a leading AI researcher at Stanford University and advisor to several Fortune 500 companies. "We're seeing unprecedented innovation across all sectors, from healthcare diagnostics to financial services."
+
+The report, compiled by TechAnalytics Research, concludes that while short-term market volatility is expected, long-term prospects for AI investments remain strong. Companies are advised to develop comprehensive AI strategies to remain competitive in an increasingly automated world.
+
+Stock markets responded positively to the news, with tech indices rising 3.2% in after-hours trading. NVIDIA shares jumped 8%, while AI-focused ETFs saw their largest single-day gains in six months.
+
+----------------------------------------
+SUMMARY/RESULT:
+----------------------------------------
+Breaking news from the technology sector shows unprecedented growth in artificial intelligence investments.
+According to industry reports released today, venture capital funding for AI startups reached $15.2 billion in Q4 2024, representing a 52% increase compared to the same period last year.
+The surge is being driven by major tech companies through strategic acquisitions and internal R&D investments.
+Google announced $3.2 billion in new AI initiatives this quarter, while Microsoft committed $2.8 billion to AI infrastructure development.
+Amazon also revealed plans for a $2.1 billion investment in autonomous systems.
+Market analysts from Goldman Sachs predict this trend will continue through 2025, with the global AI market expected to reach $210 billion next year.
+Healthcare and autonomous vehicles are leading adoption sectors, accounting for 35% of total investments.
+However, regulatory concerns are mounting across multiple jurisdictions.
+The European Union is finalizing new AI governance frameworks scheduled for implementation in mid-2025.
+The report, compiled by TechAnalytics Research, concludes that while short-term market volatility is expected, long-term prospects for AI investments remain strong.
+NVIDIA shares jumped 8%, while AI-focused ETFs saw their largest single-day gains in six months.

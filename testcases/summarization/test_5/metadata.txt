@@ -1,0 +1,7 @@
+Test ID: 5
+Title: Configurability Test (Custom Ratios)
+Original Words: 847
+Summary Words: 261
+Compression Ratio: 0.00%
+Processing Time: 0.0000s
+Assertions: PASS: Aggressive summary is shorter than gentle summary.

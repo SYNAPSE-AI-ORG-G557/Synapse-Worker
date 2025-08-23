@@ -1,0 +1,110 @@
+ULTIMATE EXTRACTIVE SUMMARIZER - TEST REPORT
+============================================================
+Generated: 2025-08-18 04:33:30
+
+SUMMARY STATISTICS:
+------------------------------
+Total Tests: 13
+Passed: 9 (✅ 69.2%)
+Failed: 4 (❌ 30.8%)
+
+PERFORMANCE METRICS:
+------------------------------
+Total Words Processed: 8,095
+Total Summary Words: 3,585
+Average Compression: 30.3%
+Total Processing Time: 4.067s
+Average Speed: 1990 words/second
+
+DETAILED TEST RESULTS:
+------------------------------
+
+[001] Short Text (No Compression Expected)
+    Config: default
+    Words: 37 → 37 (0.0%)
+    Time: 0.000s
+    Result: ✅ PASS: Short text returned unchanged
+
+[002] Medium Text (Moderate Compression)
+    Config: default
+    Words: 294 → 187 (36.4%)
+    Time: 0.180s
+    Result: ✅ PASS: Text compressed and verified as extractive
+    Extractive: ✅ PASS
+
+[003] Long Text (Aggressive Compression)
+    Config: default
+    Words: 881 → 393 (55.4%)
+    Time: 0.470s
+    Result: ❌ FAIL: Insufficient compression or not extractive
+    Extractive: ❌ FAIL
+
+[004] Structured Text (Header Preservation)
+    Config: headers_preserved
+    Words: 304 → 194 (36.2%)
+    Time: 0.218s
+    Result: ❌ FAIL: Headers not preserved or not extractive
+    Extractive: ❌ FAIL
+
+[005] News Text (Lead-focused)
+    Config: news_optimized
+    Words: 270 → 185 (31.5%)
+    Time: 0.175s
+    Result: ✅ PASS: Key news elements preserved and extractive
+    Extractive: ✅ PASS
+
+[006] Technical Text (Methodology Focus)
+    Config: technical_optimized
+    Words: 355 → 187 (47.3%)
+    Time: 0.233s
+    Result: ❌ FAIL: Missing technical content or not extractive
+    Extractive: ❌ FAIL
+
+[007] Empty Input Handling
+    Config: default
+    Words: 0 → 0 (0.0%)
+    Time: 0.000s
+    Result: ✅ PASS: All empty cases handled
+
+[008] Single Sentence Input
+    Config: default
+    Words: 13 → 13 (0.0%)
+    Time: 0.000s
+    Result: ✅ PASS: Single sentence returned unchanged
+
+[009] Very Short Sentences
+    Config: default
+    Words: 32 → 32 (0.0%)
+    Time: 0.000s
+    Result: ✅ PASS: Short sentences handled and extractive
+    Extractive: ✅ PASS
+
+[010] Custom Configuration Testing
+    Config: multiple_configs
+    Words: 294 → 187 (36.4%)
+    Time: 0.000s
+    Result: ✅ PASS: Configuration ratios work as expected
+
+[011] Keyword Coverage
+    Config: keyword_coverage
+    Words: 881 → 404 (54.1%)
+    Time: 0.463s
+    Result: ✅ PASS: Keyword coverage 100.0% (4/4)
+
+[012] MMR Parameter Testing
+    Config: mmr_variations
+    Words: 881 → 393 (55.4%)
+    Time: 0.000s
+    Result: ❌ FAIL: Some MMR configurations failed
+
+[013] Performance Benchmarks
+    Config: performance_test
+    Words: 3853 → 1373 (40.8%)
+    Time: 2.326s
+    Result: ✅ PASS: Average processing speed 34898 words/second
+
+------------------------------------------------------------
+TEST FILES LOCATION:
+/code/testcases/ultimate_summarization
+
+Individual test files saved with detailed input/output examples.

@@ -1,0 +1,25 @@
+test_name,status,duration,timestamp,error,input_count,output_count,accuracy,throughput
+test_basic_analysis,FAILED,0.00018906593322753906,2025-08-18T13:12:27.182836,Intent not detected,0,0,0,0
+test_input_validation,PASSED,0,2025-08-18T13:12:27.183959,,9,10,0,0
+test_input_validation,PASSED,0.0010631084442138672,2025-08-18T13:12:27.183973,,0,0,0,0
+test_batch_processing,FAILED,0.001773834228515625,2025-08-18T13:12:27.185777,Batch success rate too low: 0.0%,0,0,0,0
+test_performance_metrics,PASSED,0,2025-08-18T13:12:27.196634,,0,0,0,0
+test_performance_metrics,PASSED,0.010854005813598633,2025-08-18T13:12:27.196706,,0,0,0,0
+test_caching_behavior,FAILED,0.00021505355834960938,2025-08-18T13:12:27.197001,,0,0,0,0
+test_health_monitoring,FAILED,1.811981201171875e-05,2025-08-18T13:12:27.197099,'str' object has no attribute 'get',0,0,0,0
+test_configuration_changes,PASSED,0,2025-08-18T13:12:27.206688,,0,0,0,0
+test_configuration_changes,PASSED,0.009576797485351562,2025-08-18T13:12:27.206705,,0,0,0,0
+test_error_handling,PASSED,0,2025-08-18T13:12:27.207053,,0,0,0,0
+test_error_handling,PASSED,0.00034046173095703125,2025-08-18T13:12:27.207074,,0,0,0,0
+test_concurrent_requests,FAILED,0.001695394515991211,2025-08-18T13:12:27.208806,Concurrent requests failed at level 5,0,0,0,0
+test_edge_cases,PASSED,0,2025-08-18T13:12:27.209708,,0,0,0,0
+test_edge_cases,PASSED,0.0008578300476074219,2025-08-18T13:12:27.209721,,0,0,0,0
+test_accuracy_benchmarks,PASSED,0,2025-08-18T13:12:27.210061,,0,0,0,0
+test_accuracy_benchmarks,PASSED,0.0003325939178466797,2025-08-18T13:12:27.210073,,0,0,0,0
+test_stress_testing,FAILED,0.008102655410766602,2025-08-18T13:12:27.218242,Stress test light failed with 0.0% success rate,0,0,0,0
+test_memory_usage,PASSED,0,2025-08-18T13:12:29.304394,,0,0,0,0
+test_memory_usage,PASSED,2.0859689712524414,2025-08-18T13:12:29.304443,,0,0,0,0
+test_latency_distribution,PASSED,0,2025-08-18T13:12:29.315793,,0,0,0,0
+test_latency_distribution,PASSED,0.011344194412231445,2025-08-18T13:12:29.315843,,0,0,0,0
+test_failure_recovery,PASSED,0,2025-08-18T13:12:29.334664,,0,0,0,0
+test_failure_recovery,PASSED,0.018834829330444336,2025-08-18T13:12:29.334718,,0,0,0,0

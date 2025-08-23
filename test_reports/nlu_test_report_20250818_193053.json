@@ -1,0 +1,178 @@
+{
+  "overall": {
+    "accuracy": {
+      "overall_accuracy_percent": "N/A"
+    },
+    "duration": 132.8259997367859,
+    "timestamp": "20250818_193053"
+  },
+  "test_cases": [],
+  "edge_cases": [
+    {
+      "input": "",
+      "result": {
+        "error": "Input is empty or invalid",
+        "pipeline_status": "failed"
+      }
+    },
+    {
+      "input": "   ",
+      "result": {
+        "error": "Input is empty or invalid",
+        "pipeline_status": "failed"
+      }
+    },
+    {
+      "input": "A",
+      "result": {
+        "request_id": "e3954d84-9bba-47e1-8b67-2c4f15a53537",
+        "timestamp": "2025-08-18T19:32:59.995585",
+        "input_text": "A",
+        "processing_time_ms": 689.85,
+        "nlu_results": {
+          "intent": {
+            "value": "low_confidence",
+            "confidence": "0.1714",
+            "error": null,
+            "reliable": false
+          },
+          "entities": {
+            "value": [],
+            "count": 0,
+            "error": null,
+            "high_confidence_count": 0
+          },
+          "sentiment": {
+            "value": "POSITIVE",
+            "confidence": "0.7898",
+            "error": null,
+            "reliable": true
+          },
+          "emotion": {
+            "value": "anger",
+            "confidence": "0.4376",
+            "error": null,
+            "reliable": true
+          }
+        },
+        "pipeline_status": "success",
+        "model_info": {
+          "intent_detection": {
+            "model": "typeform/distilbert-base-uncased-mnli",
+            "preprocessing": "enhanced_cleaning_and_normalization",
+            "confidence_calibration": "feature_based"
+          },
+          "entity_recognition": {
+            "model": "dslim/distilbert-NER",
+            "preprocessing": "contextual_cleaning",
+            "post_processing": "confidence_filtering"
+          },
+          "sentiment_analysis": {
+            "model": "distilbert-base-uncased-finetuned-sst-2-english",
+            "preprocessing": "negation_aware_cleaning",
+            "confidence_calibration": "expression_based"
+          },
+          "emotion_detection": {
+            "model": "bhadresh-savani/distilbert-base-uncased-emotion",
+            "preprocessing": "emotion_preserving_cleaning",
+            "confidence_calibration": "linguistic_feature_based"
+          }
+        },
+        "quality_indicators": {
+          "overall_confidence": "0.4663",
+          "preprocessing_applied": true,
+          "confidence_calibration_applied": true,
+          "min_confidence_threshold": 0.4,
+          "text_features": {
+            "length": 1,
+            "word_count": 1,
+            "sentence_count": 1,
+            "question_marks": 0,
+            "exclamation_marks": 0,
+            "uppercase_ratio": 1.0,
+            "has_negation": false,
+            "avg_word_length": 1.0
+          }
+        }
+      }
+    }
+  ],
+  "performance": {
+    "total_requests": 11,
+    "successful_requests": 11,
+    "failed_requests": 0,
+    "average_processing_time": 2.668942552624327,
+    "cache_hits": 0,
+    "cache_misses": 11,
+    "preprocessing_enabled": true,
+    "confidence_calibration_enabled": true,
+    "low_confidence_filtered": 7,
+    "success_rate_percent": 100.0,
+    "cache_hit_rate_percent": 0.0
+  },
+  "health": {
+    "pipeline_status": "degraded",
+    "components": {
+      "intent": {
+        "status": "degraded",
+        "models": {
+          "primary_model_loaded": false,
+          "fallback_model_loaded": true,
+          "pattern_based_available": true
+        },
+        "test_result": {
+          "intent": "request_action",
+          "confidence": 0.31166666666666676
+        },
+        "performance": {
+          "total_predictions": 1,
+          "cache_hits": 0,
+          "pattern_fallbacks": 0,
+          "model_predictions": 1,
+          "failed_predictions": 0,
+          "cache_hit_rate": 0.0,
+          "model_usage_rate": 1.0,
+          "pattern_fallback_rate": 0.0,
+          "cache_info": {
+            "hits": 0,
+            "misses": 1,
+            "maxsize": 2000,
+            "currsize": 1
+          },
+          "models_loaded": true
+        },
+        "transformers_available": true,
+        "nltk_available": true
+      },
+      "entity": {
+        "status": "healthy",
+        "model_loaded": true
+      },
+      "sentiment": {
+        "status": "healthy",
+        "model_loaded": true
+      },
+      "emotion": {
+        "status": "healthy",
+        "model_loaded": true
+      }
+    },
+    "metrics": {
+      "total_requests": 0,
+      "successful_requests": 0,
+      "failed_requests": 0,
+      "average_processing_time": 0.0,
+      "cache_hits": 0,
+      "cache_misses": 0,
+      "preprocessing_enabled": true,
+      "confidence_calibration_enabled": true,
+      "low_confidence_filtered": 0
+    },
+    "accuracy_enhancements": {
+      "preprocessing_enabled": true,
+      "confidence_calibration_enabled": true,
+      "ensemble_methods_available": true,
+      "confidence_threshold": 0.4
+    }
+  }
+}
