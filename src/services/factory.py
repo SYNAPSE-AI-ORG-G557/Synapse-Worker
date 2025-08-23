@@ -1,41 +1,37 @@
-# Synapse-Worker/src/services/factory.py (Updated)
+# In Synapse-Worker/src/services/factory.py
 
 from contextlib import asynccontextmanager
-from sqlalchemy.ext.asyncio import AsyncSession
+import redis.asyncio as redis
+from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 
-# Import the session factory and redis client from the worker's own core/db modules
-from src.db.session import AsyncSessionFactory
-from src.core.redis_client import get_redis_client
-
-# Import ALL the real service implementations
+# Import the REAL services and the settings
 from src.services.real.db_service import RealDatabaseService
 from src.services.real.redis_service import RealRedisService
-from src.services.real.vector_store_service import RealVectorStoreService
-
+from src.core.config import settings
 
 @asynccontextmanager
 async def db_service_provider():
-    """A context manager to provide a database service to a Celery task."""
-    session: AsyncSession = AsyncSessionFactory()
-    try:
-        yield RealDatabaseService(session)
-    finally:
-        await session.close()
+    """Provides a database service with a per-task engine and session."""
+    engine = create_async_engine(str(settings.DATABASE_DSN), pool_pre_ping=True)
+    AsyncSessionFactory = async_sessionmaker(
+        engine, expire_on_commit=False, class_=AsyncSession
+    )
+    async with AsyncSessionFactory() as session:
+        try:
+            yield RealDatabaseService(session)
+        finally:
+            await engine.dispose()
 
+# --- ADD THIS NEW FUNCTION ---
 @asynccontextmanager
 async def redis_service_provider():
-    """A context manager to provide a Redis service to a Celery task."""
-    # The redis client's lifecycle is managed by its connection pool.
-    yield RealRedisService(get_redis_client())
-
-@asynccontextmanager
-async def vector_store_service_provider():
-    """A context manager to provide a vector store service to a Celery task."""
-    vector_service = RealVectorStoreService()
+    """Provides a Redis service with a per-task client."""
+    # 1. Create a new client specifically for this task's event loop.
+    redis_client = redis.from_url(str(settings.REDIS_URL), decode_responses=True)
     try:
-        # Ensure the collection exists before using it.
-        await vector_service.initialize_store()
-        yield vector_service
+        # 2. Yield the service with the new client.
+        yield RealRedisService(redis_client)
     finally:
-        # Cleanly close the connection to the Qdrant client.
-        await vector_service.close()
+        # 3. Cleanly close the client and its connection.
+        await redis_client.aclose()
+# --- END OF ADDITION ---

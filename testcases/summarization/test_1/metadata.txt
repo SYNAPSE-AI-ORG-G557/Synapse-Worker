@@ -1,0 +1,7 @@
+Test ID: 1
+Title: Short Text (No Compression)
+Original Words: 28
+Summary Words: 28
+Compression Ratio: 0.00%
+Processing Time: 0.0003s
+Assertions: PASS: Short text returned unchanged.

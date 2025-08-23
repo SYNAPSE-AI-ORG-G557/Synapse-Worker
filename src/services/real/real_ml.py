@@ -1,264 +1,192 @@
-import asyncio
-import time
-import re
 import os
-import logging
-import hashlib
-from functools import wraps
-from typing import List, Dict, Any, Optional, Callable, Awaitable
+from typing import List, Dict, Any
 
-# --- Third-party Imports ---
-# Google Generative AI SDK for API-based inference
-import google.generativeai as genai
-from google.api_core import exceptions as google_exceptions
+# Interface
+#from src.services.interfaces import IMLService
 
-# PyTorch and Transformers for self-hosted models (OPTIONAL - COMMENTED OUT)
-# try:
-#     import torch
-#     from transformers import AutoTokenizer, AutoModelForCausalLM
-#     TRANSFORMERS_AVAILABLE = True
-# except ImportError:
-#     TRANSFORMERS_AVAILABLE = False
+# Summarization (Module 2) - UPDATED to use UltimateExtractiveSummarizer
+from src.services.real.summarization_service import UltimateExtractiveSummarizer, SummarizerConfig
 
-# Local application imports (assuming this structure)
-from services.interfaces.ml import IMLService
+# LLM Service (Module 5)
+from src.services.real.llm_service import LLMService
 
-# --- Logging Configuration ---
-# Set up a structured logger for better monitoring and debugging.
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
 
-# --- Caching Module ---
-class ResponseCache:
+class RealMLService:
     """
-    A dedicated, thread-safe, in-memory cache with a time-to-live (TTL).
-    This separates caching logic from the main service for cleaner code.
+    Main ML service orchestrator for the AI assistant pipeline.
+    Delegates each module to specialized sub-services.
     """
-    def __init__(self, ttl_seconds: int = 600):  # Default TTL is 10 minutes
-        self._cache: Dict[str, Dict[str, Any]] = {}
-        self._ttl = ttl_seconds
-        self._lock = asyncio.Lock()
 
-    async def get(self, key: str) -> Optional[Any]:
-        """Asynchronously retrieves an item from the cache if it's valid."""
-        async with self._lock:
-            item = self._cache.get(key)
-            if item and (time.monotonic() - item['timestamp']) < self._ttl:
-                logger.info(f"Cache HIT for key: {key[:10]}...")
-                return item['value']
-            if item:
-                logger.info(f"Cache EXPIRED for key: {key[:10]}...")
-                del self._cache[key]
-        logger.info(f"Cache MISS for key: {key[:10]}...")
-        return None
+    def __init__(self, device: str = "cpu", use_api: bool = False, api_key: str = None):
+        print("--- RealMLService Initializing ---")
+        self.device = device
+        self.use_api = use_api
+        self.api_key = api_key
 
-    async def set(self, key: str, value: Any):
-        """Asynchronously adds an item to the cache."""
-        async with self._lock:
-            self._cache[key] = {'value': value, 'timestamp': time.monotonic()}
-            logger.info(f"Cached new response for key: {key[:10]}...")
+        # --- MODULE 2: Input Compression Service ---
+        # Initialize with optimized configuration for fast processing
+        compression_config = SummarizerConfig(
+            # Optimized for speed while maintaining quality
+            medium_ratio=0.50,
+            long_ratio=0.35,
+            very_long_ratio=0.25,
+            
+            # Balanced weights for general use
+            weight_textrank=0.35,
+            weight_position=0.25,
+            weight_length=0.15,
+            weight_cues=0.15,
+            weight_coherence=0.10,
+            
+            # Performance optimizations
+            max_sentences=30,  # Limit for faster processing
+            preserve_headers=True,
+            boost_first_last=True
+        )
+        
+        self.compression_service = UltimateExtractiveSummarizer(config=compression_config)
 
-    @staticmethod
-    def generate_key(components: List[str]) -> str:
-        """Generates a consistent SHA256 hash key from a list of strings."""
-        hasher = hashlib.sha256()
-        for component in components:
-            hasher.update(component.encode('utf-8'))
-        return hasher.hexdigest()
-
-# --- Resilience Decorator ---
-def async_retry(max_attempts: int = 3, delay_seconds: float = 2.0):
-    """
-    A decorator for retrying an async function with exponential backoff.
-    Crucially, it only retries on specific, transient errors, not all exceptions.
-    """
-    def decorator(func: Callable[..., Awaitable[Any]]):
-        @wraps(func)
-        async def wrapper(*args, **kwargs):
-            for attempt in range(max_attempts):
-                try:
-                    return await func(*args, **kwargs)
-                # Only catch exceptions that are likely to be resolved by a retry.
-                except (google_exceptions.ResourceExhausted, google_exceptions.ServiceUnavailable) as e:
-                    if attempt == max_attempts - 1:
-                        logger.error(f"Function {func.__name__} failed after {max_attempts} attempts: {e}")
-                        raise
-                    backoff_delay = delay_seconds * (2 ** attempt)
-                    logger.warning(
-                        f"Attempt {attempt + 1}/{max_attempts} failed for {func.__name__}. "
-                        f"Retrying in {backoff_delay:.2f} seconds. Error: {e}"
-                    )
-                    await asyncio.sleep(backoff_delay)
-        return wrapper
-    return decorator
-
-# --- Main Service Class ---
-class RealMLService(IMLService):
-    """
-    API-FOCUSED ML Service optimized for performance and resilience
-    (Self-hosted/GPU functionality commented out per request)
-    """
-    def __init__(self, api_key: Optional[str] = None):
-        self.use_api = True  # Force API usage
-        self.api_key = api_key or os.getenv("GEMINI_API_KEY")
-        self.cache = ResponseCache(ttl_seconds=600)
-        self.concurrency_limiter = asyncio.Semaphore(10)  # Manage concurrency
-        self.model = None
-
-        self._initialize_api_client()  # Only initialize API client
-
-    def _initialize_api_client(self):
-        """Configures and prepares the Google Generative AI client."""
-        if not self.api_key:
-            raise ValueError("An API key is required for API-based service.")
-        logger.info("--- Initializing RealMLService with Gemini API ---")
-        genai.configure(api_key=self.api_key)
-        self.model = genai.GenerativeModel("gemini-1.5-flash")
-        logger.info("--- Gemini API Client Ready ---")
-
-    # SELF-HOSTED MODEL INITIALIZATION COMMENTED OUT
-    # def _initialize_local_model(self):
-    #     """Loads and optimizes a self-hosted language model."""
-    #     if not TRANSFORMERS_AVAILABLE:
-    #         raise ImportError("Please install 'torch' and 'transformers' to use self-hosted models.")
-    #
-    #     logger.info("--- Initializing Self-Hosted Model ---")
-    #     if self.device == "cuda" and not torch.cuda.is_available():
-    #         logger.warning("CUDA is not available. Falling back to CPU.")
-    #         self.device = "cpu"
-    #
-    #     model_id = "meta-llama/Meta-Llama-3.1-8B-Instruct"
-    #     attn_implementation = "sdpa"
-    #     if self.device == "cuda":
-    #         try:
-    #             import flash_attn
-    #             attn_implementation = "flash_attention_2"
-    #             logger.info("Flash Attention 2 enabled for faster inference.")
-    #         except ImportError:
-    #             logger.warning("Install 'flash-attn' for optimal performance on NVIDIA GPUs.")
-    #
-    #     self.tokenizer = AutoTokenizer.from_pretrained(model_id)
-    #     self.model = AutoModelForCausalLM.from_pretrained(
-    #         model_id,
-    #         torch_dtype=torch.bfloat16,
-    #         device_map=self.device,
-    #         attn_implementation=attn_implementation,
-    #     )
-    #     logger.info(f"--- Self-hosted model '{model_id}' ready on {self.device.upper()} ---")
-
-    async def synthesize_response_from_context(
-        self, original_query: str, context_chunks: List[Dict[str, str]]
-    ) -> str:
-        """
-        Main entry point for generating a response. Orchestrates caching, context
-        preparation, and model invocation.
-        """
-        if not original_query or not original_query.strip():
-            return "Query cannot be empty."
-
-        context_str = self._prepare_context(context_chunks)
-        cache_key = self.cache.generate_key([original_query, context_str])
-
-        if (cached_response := await self.cache.get(cache_key)) is not None:
-            return cached_response
-
-        prompt = self._create_prompt(original_query, context_str)
-
-        try:
-            async with self.concurrency_limiter:
-                # Only use API-based generation
-                response_text = await self._generate_api_response(prompt, original_query)
-
-            await self.cache.set(cache_key, response_text)
-            return response_text
-        # ENHANCED LOGIC: Catch specific permission errors for better feedback.
-        except google_exceptions.PermissionDenied as e:
-            logger.error(f"API Permission Denied. Check your API key. Error: {e}", exc_info=True)
-            return "I encountered a permission error. Please check the API key configuration."
-        except Exception as e:
-            logger.error(f"An unexpected error occurred during synthesis: {e}", exc_info=True)
-            return "I encountered a critical error and could not generate a response."
-
-    @async_retry()
-    async def _generate_api_response(self, prompt: str, query: str) -> str:
-        """Executes the request to the Gemini API with dynamic temperature."""
-        is_factual = any(kw in query.lower() for kw in ["what is", "who is", "when was", "explain"])
-        config = {"temperature": 0.2 if is_factual else 0.7, "max_output_tokens": 1024}
-        response = await self.model.generate_content_async(prompt, generation_config=config)
-        return response.text.strip()
-
-    # SELF-HOSTED GENERATION COMMENTED OUT
-    # async def _generate_local_response(self, prompt: str) -> str:
-    #     """Runs the self-hosted model inference in a separate thread to avoid blocking."""
-    #     loop = asyncio.get_running_loop()
-    #     # Offload the synchronous, CPU/GPU-bound task to the default thread pool executor.
-    #     return await loop.run_in_executor(None, self._run_local_inference, prompt)
-    #
-    # def _run_local_inference(self, prompt: str) -> str:
-    #     """The synchronous, blocking function for local model inference."""
-    #     if not self.model or not self.tokenizer:
-    #         raise RuntimeError("Local model is not initialized.")
-    #         
-    #     messages = [{"role": "user", "content": prompt}]
-    #     formatted_prompt = self.tokenizer.apply_chat_template(
-    #         messages, tokenize=False, add_generation_prompt=True
-    #     )
-    #     inputs = self.tokenizer(formatted_prompt, return_tensors="pt").to(self.device)
-    #
-    #     with torch.no_grad():
-    #         outputs = self.model.generate(
-    #             **inputs, max_new_tokens=512, do_sample=True, temperature=0.6, top_p=0.9
-    #         )
-    #     
-    #     # Decode only the newly generated tokens
-    #     response_tokens = outputs[0, inputs.input_ids.shape[-1]:]
-    #     return self.tokenizer.decode(response_tokens, skip_special_tokens=True).strip()
-
-    def _prepare_context(self, chunks: List[Dict[str, str]], max_tokens: int = 30000) -> str:
-        """Cleans, combines, and truncates context to fit within a token limit."""
-        context_parts, token_count = [], 0
-        for chunk in chunks:
-            # ENHANCED LOGIC: Ensure content is a string before processing.
-            content = self._sanitize_text(str(chunk.get("content", "")))
-            token_estimate = len(content) // 4
-            if token_count + token_estimate > max_tokens:
-                logger.warning(f"Context truncated at approximately {max_tokens} tokens.")
-                break
-            context_parts.append(content)
-            token_count += token_estimate
-        return "\n---\n".join(context_parts)
-
-    @staticmethod
-    def _create_prompt(query: str, context: str) -> str:
-        """Constructs a clear and effective prompt for the language model."""
-        # ENHANCED LOGIC: More specific instructions to guide the AI for better test results.
-        return (
-            "You are a helpful and precise AI assistant. "
-            "Analyze the provided context to answer the user's question accurately. "
-            "Your answer must be comprehensive and include all relevant details. "
-            "When possible, use the exact terminology found in the context.\n\n"
-            f"## User Question:\n{query}\n\n"
-            f"## Context:\n{context}\n\n"
-            "## Answer:"
+        # --- MODULE 5: LLM Service ---
+        self.llm_service = LLMService(
+            use_api=self.use_api, api_key=self.api_key, device=self.device
         )
 
-    @staticmethod
-    def _sanitize_text(text: str) -> str:
-        """Removes potentially sensitive information and invalid characters."""
-        sanitized = re.sub(r'AIza[0-9A-Za-z_-]{35}', '[REDACTED_API_KEY]', text)
-        return sanitized.encode('utf-8', 'ignore').decode('utf-8')
+        print("--- RealMLService Ready ---")
 
-    # --- Placeholder Methods ---
+    # --- MODULE 2: Input Compression ---
+    def compress_input_text(self, text: str) -> str:
+        """
+        High-quality extractive summarization for token reduction using UltimateExtractiveSummarizer.
+        Provides better accuracy and section-aware processing compared to FastExtractiveSummarizer.
+        """
+        try:
+            # Use the ultimate summarizer with automatic sentence count calculation
+            compressed_text = self.compression_service.summarize(text)
+            
+            # Log compression statistics
+            original_words = len(text.split())
+            compressed_words = len(compressed_text.split())
+            compression_ratio = compressed_words / original_words if original_words > 0 else 0
+            
+            print(f"Text compression: {original_words} -> {compressed_words} words "
+                  f"({compression_ratio:.2%} of original)")
+            
+            return compressed_text
+            
+        except Exception as e:
+            print(f"Warning: Summarization failed ({e}), returning original text")
+            return text
+
+    # --- MODULE 5: Synthesis & Generation ---
+    async def synthesize_response_from_context(
+        self, original_query: str, context_chunks: List[str]
+    ) -> str:
+        """
+        Async response generation via LLMService.
+        """
+        return await self.llm_service.generate_response(original_query, context_chunks)
+
+    # --- Additional compression methods for specific use cases ---
+    def compress_input_text_with_keywords(self, text: str, keywords: List[str] = None) -> str:
+        """
+        Compress text while ensuring specific keywords are preserved in the summary.
+        Useful for domain-specific or technical content.
+        """
+        try:
+            compressed_text = self.compression_service.summarize(
+                text, 
+                custom_keywords=keywords or []
+            )
+            
+            original_words = len(text.split())
+            compressed_words = len(compressed_text.split())
+            compression_ratio = compressed_words / original_words if original_words > 0 else 0
+            
+            print(f"Keyword-aware compression: {original_words} -> {compressed_words} words "
+                  f"({compression_ratio:.2%} of original)")
+            
+            return compressed_text
+            
+        except Exception as e:
+            print(f"Warning: Keyword-aware summarization failed ({e}), returning original text")
+            return text
+
+    def compress_input_text_with_target_length(self, text: str, target_sentences: int) -> str:
+        """
+        Compress text to a specific number of sentences.
+        Useful when you need precise control over output length.
+        """
+        try:
+            compressed_text = self.compression_service.summarize(
+                text,
+                target_sentences=target_sentences
+            )
+            
+            original_words = len(text.split())
+            compressed_words = len(compressed_text.split())
+            compression_ratio = compressed_words / original_words if original_words > 0 else 0
+            
+            print(f"Length-controlled compression: {original_words} -> {compressed_words} words "
+                  f"({compression_ratio:.2%} of original, ~{target_sentences} sentences)")
+            
+            return compressed_text
+            
+        except Exception as e:
+            print(f"Warning: Length-controlled summarization failed ({e}), returning original text")
+            return text
+
+    # --- Utility method for compression service configuration ---
+    def reconfigure_compression_service(self, config: SummarizerConfig):
+        """
+        Dynamically reconfigure the compression service for different use cases.
+        """
+        try:
+            self.compression_service = UltimateExtractiveSummarizer(config=config)
+            print("Compression service reconfigured successfully")
+        except Exception as e:
+            print(f"Warning: Failed to reconfigure compression service: {e}")
+
+    # --- Get compression service statistics ---
+    def get_compression_capabilities(self) -> Dict[str, Any]:
+        """
+        Return information about the compression service capabilities and configuration.
+        """
+        config = self.compression_service.config
+        return {
+            "service_type": "UltimateExtractiveSummarizer",
+            "features": [
+                "Multi-factor scoring (TextRank + Position + Length + Cues + Coherence)",
+                "Advanced MMR with optimized similarity computation",
+                "Section-aware processing with header preservation",
+                "Intelligent redundancy removal",
+                "Keyword coverage ensuring",
+                "Flexible configuration"
+            ],
+            "configuration": {
+                "short_threshold": config.short_threshold,
+                "medium_threshold": config.medium_threshold,
+                "long_threshold": config.long_threshold,
+                "medium_ratio": config.medium_ratio,
+                "long_ratio": config.long_ratio,
+                "very_long_ratio": config.very_long_ratio,
+                "max_sentences": config.max_sentences,
+                "preserve_headers": config.preserve_headers,
+                "spacy_model": config.spacy_model
+            },
+            "scoring_weights": {
+                "textrank": config.weight_textrank,
+                "position": config.weight_position,
+                "length": config.weight_length,
+                "cues": config.weight_cues,
+                "coherence": config.weight_coherence
+            }
+        }
+
+    # --- Placeholder methods for other modules ---
     async def extract_text_from_image(self, image_data: str) -> str:
         raise NotImplementedError
 
     async def transcribe_audio(self, audio_data: str) -> str:
-        raise NotImplementedError
-
-    async def compress_input_text(self, text: str) -> str:
         raise NotImplementedError
 
     async def determine_intent_and_entities(self, text: str) -> Dict[str, Any]:

@@ -1,0 +1,19 @@
+TEST 008: Single Sentence Input
+============================================================
+
+Configuration: default
+Original Words: 13
+Summary Words: 13
+Compression Ratio: 0.0%
+Processing Time: 0.000s
+Test Result: ✅ PASS: Single sentence returned unchanged
+
+----------------------------------------
+ORIGINAL TEXT:
+----------------------------------------
+Artificial intelligence represents one of the most significant technological advances in human history.
+
+----------------------------------------
+SUMMARY/RESULT:
+----------------------------------------
+Artificial intelligence represents one of the most significant technological advances in human history.
