@@ -6,6 +6,9 @@ from typing import Optional
 
 
 class Settings(BaseSettings):
+    ML_DEVICE: str = "cpu" # Default to "cpu" if not set in the environment
+    USE_API_LLM: bool = True
+    GEMINI_API_KEY: str = "AIzaSyCyMCe1L-ZL2IttBZRTXN4Xzjqz4cwcM7I"
     # ---------------- Core App ----------------
     PROJECT_NAME: str = "Synapse Project"
     API_V1_STR: str = "/api/v1"
