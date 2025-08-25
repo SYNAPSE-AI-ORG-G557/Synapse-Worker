@@ -26,3 +26,4 @@ torchvision==0.18.1+cpu
 -f https://download.pytorch.org/whl/torch_stable.html
 transformers
 nltk
+sentence-transformers
