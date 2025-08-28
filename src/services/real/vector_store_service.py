@@ -2,7 +2,7 @@
 
 import uuid
 from typing import List, Optional, Dict, Any
-from sqlalchemy import select, delete
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from pgvector.sqlalchemy import Vector
 
@@ -11,8 +11,7 @@ from src.db.models import MemoryEntity
 
 class VectorStoreService:
     """
-    A dedicated service for the retrieval part of Module 4: RAG.
-    It handles storing and querying MemoryEntity objects in PostgreSQL with pgvector.
+    Service for storing and querying MemoryEntity objects in PostgreSQL with pgvector.
     """
 
     def __init__(self, session: AsyncSession):
@@ -62,23 +61,3 @@ class VectorStoreService:
 
         result = await self._session.execute(stmt)
         return result.scalars().all()
-
-    async def delete_all_user_memories(self, user_id: uuid.UUID) -> int:
-        """
-        Deletes all memories for a specific user.
-        This is useful for testing purposes to prevent test pollution.
-        """
-        print(f"VECTOR_DB: Deleting all memories for user {user_id}.")
-
-        stmt = (
-            delete(MemoryEntity)
-            .where(MemoryEntity.user_id == user_id)
-        )
-
-        result = await self._session.execute(stmt)
-        await self._session.commit()
-        
-        # The number of rows deleted
-        deleted_count = result.rowcount
-        print(f"VECTOR_DB: Deleted {deleted_count} memories for user {user_id}.")
-        return deleted_count

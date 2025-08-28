@@ -125,3 +125,10 @@ class RealDatabaseService:
         # This placeholder function is fine as is
         print(f"HISTORY for {job_id}: {event_description}")
         return [event_description]
+     # --- FIX: Add this method to the class ---
+    def get_session(self) -> AsyncSession:
+        """
+        Returns the underlying SQLAlchemy AsyncSession object.
+        This allows services like VectorStoreService to get direct session access.
+        """
+        return self._session

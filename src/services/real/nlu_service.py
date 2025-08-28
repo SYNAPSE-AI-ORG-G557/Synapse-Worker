@@ -1,877 +1,400 @@
-# nlu_service/nlu_service.py
-# Enhanced NLU pipeline with accuracy improvements
-
+# src/services/real/nlu_service.py
+import asyncio
 import json
 import logging
-import time
-import threading
-import re
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from functools import lru_cache
-from typing import Dict, Any, Optional, List, Tuple
-from datetime import datetime
-import uuid
+import tempfile
+import zipfile
+import shutil
+from pathlib import Path
+from typing import Dict, Any, Optional, Tuple, List
 
-# --- Module Imports ---
-try:
-    from .nlumethods.intent import detect_intent, health_check as intent_health_check
-    from .nlumethods.entity import extract_entities, health_check as entity_health_check
-    from .nlumethods.sentiment import analyze_sentiment, health_check as sentiment_health_check
-    from .nlumethods.emotion import detect_emotion, health_check as emotion_health_check
-    NLU_MODULES_AVAILABLE = True
-except ImportError as e:
-    logging.error(f"Failed to import NLU modules. Ensure they are in the correct path: {e}")
-    NLU_MODULES_AVAILABLE = False
+import torch
+import torch.nn as nn
+from transformers import (
+    AutoModel,
+    AutoTokenizer,
+    AutoModelForSequenceClassification,
+    BatchEncoding,
+)
 
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
+logging.basicConfig(level=logging.INFO)
 
-class TextPreprocessor:
-    """Advanced text preprocessing for better model accuracy."""
-    
-    @staticmethod
-    def clean_text(text: str) -> str:
-        """Enhanced text cleaning with better handling of various formats."""
-        # Remove extra whitespace but preserve sentence structure
-        text = re.sub(r'\s+', ' ', text.strip())
-        
-        # Fix common punctuation issues
-        text = re.sub(r'([.!?])\s*([a-zA-Z])', r'\1 \2', text)
-        
-        # Handle emoji and special characters more intelligently
-        # Keep emojis as they can be important for emotion/sentiment
-        text = re.sub(r'[^\w\s\u0080-\uFFFF.!?,:;\'"-]', ' ', text)
-        
-        # Normalize case for better consistency (but preserve some capitalization)
-        if text.isupper() or text.islower():
-            text = text.lower().capitalize()
-            
-        return text.strip()
-    
-    @staticmethod
-    def extract_features(text: str) -> Dict[str, Any]:
-        """Extract linguistic features that can improve accuracy."""
-        features = {
-            'length': len(text),
-            'word_count': len(text.split()),
-            'sentence_count': len([s for s in text.split('.') if s.strip()]),
-            'question_marks': text.count('?'),
-            'exclamation_marks': text.count('!'),
-            'uppercase_ratio': sum(1 for c in text if c.isupper()) / len(text) if text else 0,
-            'has_negation': any(neg in text.lower() for neg in ['not', "n't", 'no', 'never', 'nothing']),
-            'avg_word_length': sum(len(word) for word in text.split()) / len(text.split()) if text.split() else 0
-        }
-        return features
 
-class ConfidenceCalibrator:
-    """Calibrates and adjusts confidence scores based on text characteristics."""
-    
-    @staticmethod
-    def calibrate_confidence(confidence: float, features: Dict[str, Any], task_type: str) -> float:
-        """Adjust confidence based on text features and task type."""
-        calibrated = confidence
-        
-        # Adjust based on text length
-        if features['length'] < 10:  # Very short text
-            calibrated *= 0.8
-        elif features['length'] > 200:  # Very long text
-            calibrated *= 0.9
-            
-        # Adjust based on task-specific features
-        if task_type == 'sentiment':
-            if features['has_negation']:
-                calibrated *= 0.95  # Slightly reduce confidence for negated text
-            if features['exclamation_marks'] > 2:
-                calibrated *= 1.05  # Increase confidence for expressive text
-                
-        elif task_type == 'emotion':
-            if features['uppercase_ratio'] > 0.3:
-                calibrated *= 1.1  # Caps often indicate strong emotion
-            if features['exclamation_marks'] == 0 and features['question_marks'] == 0:
-                calibrated *= 0.9  # Less expressive text might be harder to classify
-                
-        elif task_type == 'intent':
-            if features.get('question_marks', 0) > 0:
-                calibrated *= 1.1  # Boost for questions, likely request_action
-            if features.get('word_count', 0) < 3:
-                calibrated *= 0.7 
-        return min(max(calibrated, 0.0), 1.0)
+class IntentOnlyModel(nn.Module):
+    """Fallback intent-only wrapper using backbone + single head."""
+    def __init__(self, model_name: str, num_intents: int, dropout: float = 0.1):
+        super().__init__()
+        self.backbone = AutoModel.from_pretrained(model_name)
+        hidden_size = getattr(self.backbone.config, "hidden_size", 768)
+        self.dropout = nn.Dropout(dropout)
+        self.intent_head = nn.Linear(hidden_size, num_intents)
 
-class EnsembleProcessor:
-    """Implements ensemble methods for improved accuracy."""
-    
-    @staticmethod
-    def weighted_vote(predictions: List[Tuple[str, float]], weights: List[float] = None) -> Tuple[str, float]:
-        """Combine multiple predictions using weighted voting."""
-        if not predictions:
-            return "unknown", 0.0
-            
-        if weights is None:
-            weights = [1.0] * len(predictions)
-            
-        # Group by prediction and sum weighted confidences
-        score_dict = {}
-        for (pred, conf), weight in zip(predictions, weights):
-            if pred in score_dict:
-                score_dict[pred] += conf * weight
-            else:
-                score_dict[pred] = conf * weight
-                
-        # Return prediction with highest weighted score
-        best_pred = max(score_dict.items(), key=lambda x: x[1])
-        return best_pred[0], min(best_pred[1] / sum(weights), 1.0)
+    def forward(self, input_ids, attention_mask=None, **kwargs):
+        outputs = self.backbone(input_ids=input_ids, attention_mask=attention_mask)
+        pooled = getattr(outputs, "pooler_output", None) or outputs.last_hidden_state[:, 0, :]
+        pooled = self.dropout(pooled)
+        return self.intent_head(pooled)
 
-class NLUPipeline:
-    """Enhanced NLU pipeline with improved accuracy through preprocessing and ensembling."""
-    _instance = None
-    _lock = threading.Lock()
 
-    def __new__(cls):
-        if cls._instance is None:
-            with cls._lock:
-                if cls._instance is None:
-                    cls._instance = super().__new__(cls)
-        return cls._instance
+class RealNLUService:
+    """
+    Zip/dir-aware intent-only NLU loader.
 
-    def __init__(self):
-        if hasattr(self, 'initialized'):
-            return
-        
-        # Enhanced configuration for better accuracy
-        self.max_workers = 3  # Increased for better parallelization
-        self.timeout_seconds = 45  # Increased timeout for complex processing
-        self.max_text_length = 10000
-        self.enable_parallel = True
-        self.enable_caching = True
-        self.enable_preprocessing = True
-        self.enable_confidence_calibration = True
-        self.enable_ensemble = True
-        self.min_confidence_threshold = 0.3  # Filter low-confidence predictions
-        
-        # Initialize components
-        self.preprocessor = TextPreprocessor()
-        self.calibrator = ConfidenceCalibrator()
-        self.ensemble = EnsembleProcessor()
-        
-        self.metrics = self._reset_metrics()
-        self.metrics_lock = threading.Lock()
-        self.model_info = self._get_model_info()
-        self.initialized = True
-        logger.info("Enhanced NLU Pipeline initialized successfully.")
+    Behavior summary:
+      - If checkpoint_path is .zip -> extract into temp dir and search inside.
+      - Try in order:
+          1) AutoModelForSequenceClassification.from_pretrained(package_dir)
+          2) Find best .safetensors / pytorch_model.bin / *.bin and use from_pretrained on parent dir
+          3) Find largest .pt state_dict inside package and load into IntentOnlyModel (strict then strict=False)
+      - Tokenizer: try to load from package dir (common subfolders like 'checkpoint-*'), fallback to model_name.
+      - Label maps: prefer explicit label_map.json, then model.config.id2label, then intent2id inside .pt checkpoint, else fallback to sensible defaults.
+      - Returns minimal intent-only outputs (no entities/sentiment).
+    """
 
-    def _reset_metrics(self):
-        return {
-            'total_requests': 0, 'successful_requests': 0, 'failed_requests': 0,
-            'average_processing_time': 0.0, 'cache_hits': 0, 'cache_misses': 0,
-            'preprocessing_enabled': self.enable_preprocessing if hasattr(self, 'enable_preprocessing') else True,
-            'confidence_calibration_enabled': self.enable_confidence_calibration if hasattr(self, 'enable_confidence_calibration') else True,
-            'low_confidence_filtered': 0
-        }
+    DEFAULT_INTENTS = {
+        "store_information": 0,
+        "retrieve_information": 1,
+        "general_question": 2,
+        "execute_task": 3,
+        "flow_control": 4,
+        "finance_account": 5,
+    }
 
-    def _get_model_info(self):
-        return {
-            "intent_detection": {
-                "model": "typeform/distilbert-base-uncased-mnli",
-                "preprocessing": "enhanced_cleaning_and_normalization",
-                "confidence_calibration": "feature_based"
-            },
-            "entity_recognition": {
-                "model": "dslim/distilbert-NER", 
-                "preprocessing": "contextual_cleaning",
-                "post_processing": "confidence_filtering"
-            },
-            "sentiment_analysis": {
-                "model": "distilbert-base-uncased-finetuned-sst-2-english",
-                "preprocessing": "negation_aware_cleaning",
-                "confidence_calibration": "expression_based"
-            },
-            "emotion_detection": {
-                "model": "bhadresh-savani/distilbert-base-uncased-emotion",
-                "preprocessing": "emotion_preserving_cleaning",
-                "confidence_calibration": "linguistic_feature_based"
-            }
-        }
+    def __init__(
+        self,
+        checkpoint_path: str,
+        model_name: str = "roberta-base",
+        device: Optional[str] = None,
+        use_fp16: bool = False,
+        label_maps: Optional[Dict[str, int]] = None,
+        keep_extracted: bool = False,
+    ):
+        logger.info("Initializing RealNLUService")
+        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu") if device is None else torch.device(device)
+        logger.info(f"Device: {self.device}")
 
-    def _update_metrics(self, proc_time: float, success: bool, cache_hit: bool, low_conf_filtered: int = 0):
-        with self.metrics_lock:
-            self.metrics['total_requests'] += 1
-            if success: self.metrics['successful_requests'] += 1
-            else: self.metrics['failed_requests'] += 1
-            if cache_hit: self.metrics['cache_hits'] += 1
-            else: self.metrics['cache_misses'] += 1
-            self.metrics['low_confidence_filtered'] += low_conf_filtered
-            
-            if not cache_hit and success and self.metrics['successful_requests'] > 0:
-                total = self.metrics['successful_requests']
-                self.metrics['average_processing_time'] = \
-                    (self.metrics['average_processing_time'] * (total - 1) + proc_time) / total
+        self.checkpoint_path = checkpoint_path
+        self.model_name = model_name
+        self.use_fp16 = use_fp16
+        self._provided_label_maps = label_maps or {}
+        self._keep_extracted = keep_extracted
 
-    def _validate_input(self, text: str) -> Tuple[bool, str]:
-        if not isinstance(text, str) or not text.strip():
-            return False, "Input is empty or invalid"
-        if len(text) > self.max_text_length:
-            return False, f"Input too long (max {self.max_text_length} chars)"
-        return True, text.strip()
+        # intent maps (may be overwritten)
+        self.intent2id: Dict[str, int] = dict(self.DEFAULT_INTENTS)
+        self.id2intent: Dict[int, str] = {v: k for k, v in self.intent2id.items()}
 
-    def _enhanced_analysis(self, text: str) -> Tuple[Dict, Dict, Dict]:
-        """Enhanced analysis with preprocessing and multiple attempts for accuracy."""
-        # Preprocess text
-        if self.enable_preprocessing:
-            processed_text = self.preprocessor.clean_text(text)
-            features = self.preprocessor.extract_features(processed_text)
-        else:
-            processed_text = text
-            features = {}
-        
-        # Run primary analysis
-        tasks = {
-            'intent': detect_intent, 
-            'entities': extract_entities,
-            'sentiment': analyze_sentiment, 
-            'emotion': detect_emotion
-        }
-        
-        results, errors = {}, {}
-        
-        if self.enable_parallel:
-            with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
-                future_map = {executor.submit(func, processed_text): key for key, func in tasks.items()}
-                for future in as_completed(future_map):
-                    key = future_map[future]
-                    try: 
-                        result = future.result()
-                        # Apply confidence calibration
-                        if self.enable_confidence_calibration and isinstance(result, tuple) and len(result) == 2:
-                            label, confidence = result
-                            calibrated_conf = self.calibrator.calibrate_confidence(confidence, features, key)
-                            result = (label, calibrated_conf)
-                        results[key] = result
-                    except Exception as e:
-                        errors[key] = str(e)
-                        results[key] = None
-        else:
-            # Sequential processing with better error handling
-            for key, func in tasks.items():
+        # placeholders
+        self.tokenizer = None
+        self.model = None
+        self._pkg_dir = None
+        self._cleanup_fn = lambda: None
+
+        # prepare package
+        pkg_dir, cleanup = self._prepare_package(self.checkpoint_path)
+        self._pkg_dir = pkg_dir
+        self._cleanup_fn = cleanup
+
+        try:
+            # resolve tokenizer and label maps first
+            self._load_tokenizer_and_label_maps(pkg_dir)
+
+            # try HF sequence-classification load (preferred)
+            if not self._try_hf_seq_class(pkg_dir):
+                # try to detect HF weights file inside pkg and load
+                if not self._try_load_from_weights_file(pkg_dir):
+                    # final fallback: load .pt state_dict into IntentOnlyModel
+                    self._load_from_state_dict(pkg_dir)
+        finally:
+            if not self._keep_extracted:
                 try:
-                    result = func(processed_text)
-                    if self.enable_confidence_calibration and isinstance(result, tuple) and len(result) == 2:
-                        label, confidence = result
-                        calibrated_conf = self.calibrator.calibrate_confidence(confidence, features, key)
-                        result = (label, calibrated_conf)
-                    results[key] = result
+                    cleanup()
+                except Exception:
+                    pass
+
+        logger.info("RealNLUService ready. Intents: %s", list(self.intent2id.keys()))
+
+    # -------------------- package utilities --------------------
+    def _prepare_package(self, path: str) -> Tuple[Optional[str], callable]:
+        p = Path(path)
+        if not p.exists():
+            raise FileNotFoundError(f"Checkpoint path not found: {path}")
+
+        if p.suffix.lower() == ".zip":
+            tmp = tempfile.mkdtemp(prefix="nlu_pkg_")
+            logger.info("Extracting zip to %s", tmp)
+            with zipfile.ZipFile(str(p), "r") as z:
+                z.extractall(tmp)
+            return tmp, lambda: shutil.rmtree(tmp, ignore_errors=True)
+        if p.is_dir():
+            return str(p), lambda: None
+        # single file (may be .pt). return None but cleanup no-op
+        return None, lambda: None
+
+    def _find_candidate_dirs(self, pkg_dir: Optional[str]) -> List[str]:
+        """Return list of candidate directories to try (pkg_dir, pkg_dir/checkpoint-*, nested folders)."""
+        candidates = []
+        if pkg_dir:
+            candidates.append(pkg_dir)
+            p = Path(pkg_dir)
+            # common HF trainer checkpoint layout: checkpoint-1234/... and top-level subdirs with configs
+            for sub in sorted(p.glob("**/checkpoint-*"), key=lambda x: str(x)):
+                if sub.is_dir():
+                    candidates.append(str(sub))
+            # also consider immediate subdirs that may hold model files
+            for sub in sorted(p.iterdir()):
+                if sub.is_dir():
+                    candidates.append(str(sub))
+        return candidates
+
+    # -------------------- tokenizer & label maps --------------------
+    def _load_tokenizer_and_label_maps(self, pkg_dir: Optional[str]):
+        # 1) explicit label map passed in
+        if self._provided_label_maps and isinstance(self._provided_label_maps, dict):
+            if "intent2id" in self._provided_label_maps and isinstance(self._provided_label_maps["intent2id"], dict):
+                self.intent2id = self._provided_label_maps["intent2id"]
+                self.id2intent = {v: k for k, v in self.intent2id.items()}
+                logger.info("Using explicit label maps from constructor.")
+        # 2) try package label_map.json
+        if pkg_dir:
+            lm = Path(pkg_dir) / "label_map.json"
+            if lm.exists():
+                try:
+                    data = json.loads(lm.read_text(encoding="utf-8"))
+                    if isinstance(data.get("intent2id"), dict):
+                        self.intent2id = data["intent2id"]
+                    elif isinstance(data, dict) and all(isinstance(v, int) for v in data.values()):
+                        self.intent2id = data
+                    self.id2intent = {v: k for k, v in self.intent2id.items()}
+                    logger.info("Loaded intent2id from label_map.json")
                 except Exception as e:
-                    errors[key] = str(e)
-                    results[key] = None
-        
-        return results, errors, features
+                    logger.warning("Failed to parse label_map.json: %s", e)
 
-    def _apply_confidence_filtering(self, results: Dict) -> Tuple[Dict, int]:
-        """Filter out low-confidence predictions and count filtered items."""
-        filtered_count = 0
-        filtered_results = {}
-        
-        for key, result in results.items():
-            if result is None:
-                filtered_results[key] = result
-                continue
-                
-            if isinstance(result, tuple) and len(result) == 2:
-                label, confidence = result
-                if confidence < self.min_confidence_threshold:
-                    filtered_results[key] = ("low_confidence", confidence)
-                    filtered_count += 1
-                else:
-                    filtered_results[key] = result
-            elif isinstance(result, list):  # For entities
-                # Filter entities with low confidence if they have confidence scores
-                filtered_entities = []
-                for entity in result:
-                    if isinstance(entity, dict) and 'confidence' in entity:
-                        if entity['confidence'] >= self.min_confidence_threshold:
-                            filtered_entities.append(entity)
-                        else:
-                            filtered_count += 1
-                    else:
-                        filtered_entities.append(entity)  # Keep entities without confidence scores
-                filtered_results[key] = filtered_entities
-            else:
-                filtered_results[key] = result
-                
-        return filtered_results, filtered_count
+        # 3) try config.json id2label in candidate dirs
+        if pkg_dir:
+            for cand in self._find_candidate_dirs(pkg_dir):
+                cfg = Path(cand) / "config.json"
+                if cfg.exists():
+                    try:
+                        cfgj = json.loads(cfg.read_text(encoding="utf-8"))
+                        id2label = cfgj.get("id2label") or cfgj.get("label2id") or cfgj.get("label_map")
+                        if isinstance(id2label, dict):
+                            # normalize: id2label may be { "0": "LABEL" } or { "LABEL": 0 }
+                            if all(isinstance(k, str) and k.isdigit() for k in id2label.keys()):
+                                self.id2intent = {int(k): v for k, v in id2label.items()}
+                                self.intent2id = {v: k for k, v in self.id2intent.items()}
+                            elif all(isinstance(v, int) for v in id2label.values()):
+                                self.intent2id = id2label
+                                self.id2intent = {v: k for k, v in self.intent2id.items()}
+                            logger.info("Loaded label mapping from config.json in %s", cand)
+                            break
+                    except Exception:
+                        continue
 
-    def _build_response(self, text: str, results: Dict, errors: Dict, proc_time: float, features: Dict = None) -> Dict:
-        """Enhanced response building with better accuracy indicators."""
-        def safe_unpack(res, default=("unknown", 0.0)):
-            if res is None:
-                return default
-            return res if isinstance(res, tuple) and len(res) == 2 else default
-
-        intent, intent_conf = safe_unpack(results.get('intent'))
-        sentiment, sent_conf = safe_unpack(results.get('sentiment'))
-        emotion, emo_conf = safe_unpack(results.get('emotion'))
-        entities = results.get('entities', [])
-        entities = entities if isinstance(entities, list) else []
-
-        # Calculate overall confidence
-        confidences = [c for c in [intent_conf, sent_conf, emo_conf] if isinstance(c, (int, float))]
-        overall_confidence = sum(confidences) / len(confidences) if confidences else 0.0
-
-        response = {
-            "request_id": str(uuid.uuid4()), 
-            "timestamp": datetime.now().isoformat(),
-            "input_text": text, 
-            "processing_time_ms": round(proc_time * 1000, 2),
-            "nlu_results": {
-                "intent": {
-                    "value": intent, 
-                    "confidence": f"{intent_conf:.4f}", 
-                    "error": errors.get('intent'),
-                    "reliable": intent_conf >= self.min_confidence_threshold if isinstance(intent_conf, (int, float)) else False
-                },
-                "entities": {
-                    "value": entities, 
-                    "count": len(entities), 
-                    "error": errors.get('entities'),
-                    "high_confidence_count": len([e for e in entities if isinstance(e, dict) and e.get('confidence', 1.0) >= self.min_confidence_threshold])
-                },
-                "sentiment": {
-                    "value": sentiment, 
-                    "confidence": f"{sent_conf:.4f}", 
-                    "error": errors.get('sentiment'),
-                    "reliable": sent_conf >= self.min_confidence_threshold if isinstance(sent_conf, (int, float)) else False
-                },
-                "emotion": {
-                    "value": emotion, 
-                    "confidence": f"{emo_conf:.4f}", 
-                    "error": errors.get('emotion'),
-                    "reliable": emo_conf >= self.min_confidence_threshold if isinstance(emo_conf, (int, float)) else False
-                },
-            },
-            "pipeline_status": "success" if not errors else "partial_success",
-            "model_info": self.model_info,
-            "quality_indicators": {
-                "overall_confidence": f"{overall_confidence:.4f}",
-                "preprocessing_applied": self.enable_preprocessing,
-                "confidence_calibration_applied": self.enable_confidence_calibration,
-                "min_confidence_threshold": self.min_confidence_threshold,
-                "text_features": features if features else {}
-            }
-        }
-        
-        return response
-
-    @lru_cache(maxsize=1000)  # Increased cache size
-    def _analyze_and_cache(self, text: str) -> str:
-        start_time = time.time()
-        results, errors, features = self._enhanced_analysis(text)
-        
-        # Apply confidence filtering
-        filtered_results, filtered_count = self._apply_confidence_filtering(results)
-        
-        proc_time = time.time() - start_time
-        self._update_metrics(proc_time, success=not errors, cache_hit=False, low_conf_filtered=filtered_count)
-        response = self._build_response(text, filtered_results, errors, proc_time, features)
-        return json.dumps(response)
-
-    def analyze_text(self, text_input: str) -> Dict:
-        """Enhanced text analysis with improved accuracy measures."""
-        is_valid, text = self._validate_input(text_input)
-        if not is_valid: 
-            return {"error": text, "pipeline_status": "failed"}
-        if not NLU_MODULES_AVAILABLE: 
-            return {"error": "NLU modules not available", "pipeline_status": "failed"}
-
-        try:
-            if self.enable_caching:
-                info_before = self._analyze_and_cache.cache_info()
-                json_result = self._analyze_and_cache(text)
-                info_after = self._analyze_and_cache.cache_info()
-                if info_after.hits > info_before.hits:
-                    self._update_metrics(0.0, success=True, cache_hit=True)
-                return json.loads(json_result)
-            else:
-                start_time = time.time()
-                results, errors, features = self._enhanced_analysis(text)
-                filtered_results, filtered_count = self._apply_confidence_filtering(results)
-                proc_time = time.time() - start_time
-                self._update_metrics(proc_time, success=not errors, cache_hit=False, low_conf_filtered=filtered_count)
-                return self._build_response(text, filtered_results, errors, proc_time, features)
-        except Exception as e:
-            logger.error(f"Unexpected pipeline error: {e}", exc_info=True)
-            return {"error": "Unexpected pipeline error", "pipeline_status": "failed"}
-
-    def analyze_with_multiple_attempts(self, text_input: str, attempts: int = 2) -> Dict:
-        """Run analysis multiple times and use ensemble methods for better accuracy."""
-        if attempts <= 1:
-            return self.analyze_text(text_input)
-            
-        is_valid, text = self._validate_input(text_input)
-        if not is_valid or not NLU_MODULES_AVAILABLE:
-            return self.analyze_text(text_input)
-            
-        all_results = []
-        for i in range(attempts):
+        # 4) load tokenizer: try candidate dirs first, fallback to model_name
+        loaded = False
+        if pkg_dir:
+            for cand in self._find_candidate_dirs(pkg_dir):
+                try:
+                    self.tokenizer = AutoTokenizer.from_pretrained(cand, use_fast=True, local_files_only=True)
+                    logger.info("Loaded tokenizer from %s", cand)
+                    loaded = True
+                    break
+                except Exception:
+                    continue
+        if not loaded:
             try:
-                # Add slight variation in preprocessing for ensemble diversity
-                if i == 0:
-                    processed_text = self.preprocessor.clean_text(text)
-                else:
-                    # Slight variations in preprocessing
-                    processed_text = text.strip()
-                    
-                start_time = time.time()
-                results, errors, features = self._enhanced_analysis(processed_text)
-                proc_time = time.time() - start_time
-                all_results.append((results, errors, features, proc_time))
+                self.tokenizer = AutoTokenizer.from_pretrained(self.model_name, use_fast=True)
+                logger.info("Loaded tokenizer from model_name: %s", self.model_name)
             except Exception as e:
-                logger.warning(f"Attempt {i+1} failed: {e}")
+                logger.error("Failed to load tokenizer from model_name: %s", e)
+                raise
+
+    # -------------------- HF sequence classification --------------------
+    def _try_hf_seq_class(self, pkg_dir: Optional[str]) -> bool:
+        if not pkg_dir:
+            return False
+        # try candidate dirs
+        for cand in self._find_candidate_dirs(pkg_dir):
+            try:
+                logger.info("Trying AutoModelForSequenceClassification.from_pretrained(%s)", cand)
+                model = AutoModelForSequenceClassification.from_pretrained(cand, local_files_only=True)
+                # if id2label exists in config, adopt it
+                cfg = getattr(model, "config", None)
+                if cfg and getattr(cfg, "id2label", None):
+                    try:
+                        self.id2intent = {int(k): v for k, v in cfg.id2label.items()}
+                        self.intent2id = {v: k for k, v in self.id2intent.items()}
+                        logger.info("Loaded id2label from model config.")
+                    except Exception:
+                        pass
+                self.model = model.to(self.device)
+                if self.use_fp16 and self.device.type == "cuda":
+                    self.model.half()
+                self.model.eval()
+                logger.info("Loaded HF SequenceClassification model from %s", cand)
+                return True
+            except Exception as e:
+                logger.debug("AutoModelForSequenceClassification load failed for %s: %s", cand, e)
                 continue
-        
-        if not all_results:
-            return {"error": "All analysis attempts failed", "pipeline_status": "failed"}
-            
-        # Use ensemble methods to combine results
-        return self._ensemble_results(text, all_results)
-    
-    def _ensemble_results(self, text: str, all_results: List) -> Dict:
-        """Combine multiple analysis results using ensemble methods."""
-        if len(all_results) == 1:
-            results, errors, features, proc_time = all_results[0]
-            filtered_results, filtered_count = self._apply_confidence_filtering(results)
-            return self._build_response(text, filtered_results, errors, proc_time, features)
-        
-        # Extract predictions for ensemble
-        intent_preds, sentiment_preds, emotion_preds = [], [], []
-        entity_lists, avg_proc_time = [], 0.0
-        combined_errors = {}
-        
-        for results, errors, features, proc_time in all_results:
-            avg_proc_time += proc_time
-            combined_errors.update(errors)
-            
-            if results.get('intent') and isinstance(results['intent'], tuple):
-                intent_preds.append(results['intent'])
-            if results.get('sentiment') and isinstance(results['sentiment'], tuple):
-                sentiment_preds.append(results['sentiment'])
-            if results.get('emotion') and isinstance(results['emotion'], tuple):
-                emotion_preds.append(results['emotion'])
-            if results.get('entities') and isinstance(results['entities'], list):
-                entity_lists.append(results['entities'])
-        
-        avg_proc_time /= len(all_results)
-        
-        # Ensemble predictions
-        ensembled_results = {}
-        if intent_preds:
-            ensembled_results['intent'] = self.ensemble.weighted_vote(intent_preds)
-        if sentiment_preds:
-            ensembled_results['sentiment'] = self.ensemble.weighted_vote(sentiment_preds)
-        if emotion_preds:
-            ensembled_results['emotion'] = self.ensemble.weighted_vote(emotion_preds)
-        if entity_lists:
-            # For entities, combine and deduplicate
-            all_entities = []
-            for entity_list in entity_lists:
-                all_entities.extend(entity_list)
-            # Simple deduplication based on text and type
-            unique_entities = []
-            seen = set()
-            for entity in all_entities:
-                if isinstance(entity, dict):
-                    key = (entity.get('text', ''), entity.get('label', ''))
-                    if key not in seen:
-                        seen.add(key)
-                        unique_entities.append(entity)
-            ensembled_results['entities'] = unique_entities
-        
-        # Apply confidence filtering
-        filtered_results, filtered_count = self._apply_confidence_filtering(ensembled_results)
-        self._update_metrics(avg_proc_time, success=not combined_errors, cache_hit=False, low_conf_filtered=filtered_count)
-        
-        # Use features from first successful attempt
-        features = all_results[0][2] if all_results else {}
-        
-        return self._build_response(text, filtered_results, combined_errors, avg_proc_time, features)
+        return False
 
-# --- Enhanced API Functions ---
+    # -------------------- try loading typical HF weight files --------------------
+    def _try_load_from_weights_file(self, pkg_dir: Optional[str]) -> bool:
+        """
+        Search for weight files like 'pytorch_model.bin' or 'model.safetensors' and try from_pretrained on parent dir.
+        """
+        if not pkg_dir:
+            return False
+        p = Path(pkg_dir)
+        weight_names = ["pytorch_model.bin", "model.safetensors", "pytorch_model-*.bin", "*.safetensors"]
+        # flatten search for likely files
+        candidates = []
+        for pattern in ["**/pytorch_model.bin", "**/model.safetensors", "**/pytorch_model-*.bin", "**/*.safetensors", "**/*.bin"]:
+            for f in p.glob(pattern):
+                if f.is_file():
+                    candidates.append(f)
+        # sort by size (biggest first)
+        candidates = sorted(candidates, key=lambda x: x.stat().st_size if x.exists() else 0, reverse=True)
+        for f in candidates:
+            parent = str(f.parent)
+            try:
+                logger.info("Attempting AutoModelForSequenceClassification.from_pretrained on parent: %s (weights: %s)", parent, f.name)
+                model = AutoModelForSequenceClassification.from_pretrained(parent, local_files_only=True)
+                self.model = model.to(self.device)
+                cfg = getattr(model, "config", None)
+                if cfg and getattr(cfg, "id2label", None):
+                    try:
+                        self.id2intent = {int(k): v for k, v in cfg.id2label.items()}
+                        self.intent2id = {v: k for k, v in self.id2intent.items()}
+                        logger.info("Loaded id2label from model config.")
+                    except Exception:
+                        pass
+                if self.use_fp16 and self.device.type == "cuda":
+                    self.model.half()
+                self.model.eval()
+                logger.info("Loaded HF model from weights parent %s", parent)
+                return True
+            except Exception as e:
+                logger.debug("Failed loading from parent %s (%s): %s", parent, f.name, e)
+                continue
+        return False
 
-_pipeline_instance: Optional[NLUPipeline] = None
-_pipeline_lock = threading.Lock()
+    # -------------------- fallback: load .pt state_dict --------------------
+    def _load_from_state_dict(self, pkg_dir: Optional[str]):
+        # candidate .pt files: prefer 'best' or largest non-scaler
+        candidates = []
+        if Path(self.checkpoint_path).is_file() and Path(self.checkpoint_path).suffix == ".pt":
+            candidates.append(Path(self.checkpoint_path))
+        if pkg_dir:
+            candidates = list(Path(pkg_dir).glob("**/*.pt")) + candidates
+        if not candidates:
+            raise FileNotFoundError("No .pt checkpoints found in package for fallback loading.")
 
-def get_pipeline() -> NLUPipeline:
-    global _pipeline_instance
-    if _pipeline_instance is None:
-        with _pipeline_lock:
-            if _pipeline_instance is None:
-                _pipeline_instance = NLUPipeline()
-    return _pipeline_instance
+        # prefer non-scaler and largest file
+        def score(p: Path):
+            s = p.stat().st_size
+            name = p.name.lower()
+            penalty = 0
+            if "scaler" in name or "optimizer" in name or "scheduler" in name:
+                penalty += 10**9
+            if "best" in name:
+                s += 2**30
+            return s - penalty
 
-def analyze_text(text_input: str) -> Dict:
-    """Standard single-pass analysis."""
-    return get_pipeline().analyze_text(text_input)
+        candidates = sorted(candidates, key=score, reverse=True)
+        chosen = candidates[0]
+        logger.info("Loading state_dict fallback from %s", chosen)
+        ck = torch.load(str(chosen), map_location="cpu")
 
-def analyze_text_enhanced(text_input: str, attempts: int = 2) -> Dict:
-    """Enhanced analysis with multiple attempts and ensemble methods."""
-    return get_pipeline().analyze_with_multiple_attempts(text_input, attempts)
+        # try to extract intent mapping if present
+        if isinstance(ck, dict):
+            if isinstance(ck.get("intent2id"), dict):
+                self.intent2id = ck.get("intent2id")
+            elif "intent_labels" in ck and isinstance(ck["intent_labels"], (list, tuple)):
+                self.intent2id = {lbl: i for i, lbl in enumerate(ck["intent_labels"])}
+            self.id2intent = {v: k for k, v in self.intent2id.items()}
 
-def analyze_batch(texts: List[str], max_workers: int = 4, enhanced: bool = False) -> List[Dict]:
-    """Batch analysis with optional enhanced processing."""
-    if not texts: return []
-    
-    analysis_func = analyze_text_enhanced if enhanced else analyze_text
-    
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        return list(executor.map(analysis_func, texts))
+        num_intents = len(self.intent2id) or len(self.DEFAULT_INTENTS)
+        # instantiate fallback model
+        self.model = IntentOnlyModel(model_name=self.model_name, num_intents=num_intents)
+        # extract plausible state_dict
+        state_dict = ck.get("model_state_dict", ck)
+        # common wrappers detection
+        if isinstance(state_dict, dict) and not any(isinstance(v, torch.Tensor) for v in state_dict.values()):
+            for key in ("state_dict", "model", "model_state_dict"):
+                if key in ck and isinstance(ck[key], dict):
+                    state_dict = ck[key]
+                    break
 
-def get_metrics() -> Dict:
-    """Get comprehensive metrics including accuracy indicators."""
-    base_metrics = get_pipeline().metrics.copy()
-    
-    # Calculate success rate
-    total = base_metrics['total_requests']
-    if total > 0:
-        success_rate = (base_metrics['successful_requests'] / total) * 100
-        cache_hit_rate = (base_metrics['cache_hits'] / total) * 100
-        base_metrics['success_rate_percent'] = round(success_rate, 2)
-        base_metrics['cache_hit_rate_percent'] = round(cache_hit_rate, 2)
-    
-    return {"metrics": base_metrics}
-
-def clear_cache():
-    get_pipeline()._analyze_and_cache.cache_clear()
-    logger.info("Enhanced pipeline cache cleared.")
-
-def configure_pipeline(**kwargs):
-    """Enhanced configuration options."""
-    pipeline = get_pipeline()
-    valid_configs = [
-        'max_workers', 'timeout_seconds', 'max_text_length', 'enable_parallel', 
-        'enable_caching', 'enable_preprocessing', 'enable_confidence_calibration',
-        'enable_ensemble', 'min_confidence_threshold'
-    ]
-    
-    applied_configs = {}
-    for key, value in kwargs.items():
-        if key in valid_configs and hasattr(pipeline, key):
-            setattr(pipeline, key, value)
-            applied_configs[key] = value
-    
-    logger.info(f"Enhanced pipeline configured with: {applied_configs}")
-    return {"configured": applied_configs}
-
-def health_check() -> Dict:
-    """Enhanced health check with accuracy indicators."""
-    if not NLU_MODULES_AVAILABLE:
-        return {"pipeline_status": "unhealthy", "error": "NLU modules not available"}
-    
-    components = {
-        'intent': intent_health_check(), 
-        'entity': entity_health_check(),
-        'sentiment': sentiment_health_check(), 
-        'emotion': emotion_health_check()
-    }
-    
-    is_healthy = all(c.get('status') == 'healthy' for c in components.values())
-    
-    pipeline = get_pipeline()
-    
-    return {
-        "pipeline_status": "healthy" if is_healthy else "degraded",
-        "components": components, 
-        "metrics": get_metrics()['metrics'],
-        "accuracy_enhancements": {
-            "preprocessing_enabled": pipeline.enable_preprocessing,
-            "confidence_calibration_enabled": pipeline.enable_confidence_calibration,
-            "ensemble_methods_available": pipeline.enable_ensemble,
-            "confidence_threshold": pipeline.min_confidence_threshold
-        }
-    }
-
-# --- New Accuracy Testing Functions ---
-
-def test_accuracy_on_sample(test_cases: List[Dict[str, Any]]) -> Dict:
-    """Test pipeline accuracy on labeled sample data."""
-    if not test_cases:
-        return {"error": "No test cases provided"}
-    
-    results = {
-        'intent': {'correct': 0, 'total': 0},
-        'sentiment': {'correct': 0, 'total': 0},
-        'emotion': {'correct': 0, 'total': 0},
-        'entities': {'correct': 0, 'total': 0}
-    }
-    
-    for test_case in test_cases:
-        text = test_case.get('text', '')
-        expected = test_case.get('expected', {})
-        
-        if not text:
-            continue
-            
-        prediction = analyze_text_enhanced(text)
-        nlu_results = prediction.get('nlu_results', {})
-        
-        # Check each component
-        for component in ['intent', 'sentiment', 'emotion']:
-            if component in expected:
-                results[component]['total'] += 1
-                predicted_value = nlu_results.get(component, {}).get('value')
-                if predicted_value == expected[component]:
-                    results[component]['correct'] += 1
-        
-        # Check entities (simplified)
-        if 'entities' in expected:
-            results['entities']['total'] += 1
-            predicted_entities = [e.get('label') for e in nlu_results.get('entities', {}).get('value', []) if isinstance(e, dict)]
-            expected_entities = expected['entities']
-            if set(predicted_entities) == set(expected_entities):
-                results['entities']['correct'] += 1
-    
-    # Calculate accuracy percentages
-    accuracy_report = {}
-    for component, stats in results.items():
-        if stats['total'] > 0:
-            accuracy = (stats['correct'] / stats['total']) * 100
-            accuracy_report[component] = {
-                'accuracy_percent': round(accuracy, 2),
-                'correct': stats['correct'],
-                'total': stats['total']
-            }
+        # clean keys
+        cleaned = {}
+        if isinstance(state_dict, dict):
+            for k, v in state_dict.items():
+                newk = k.replace("module.", "")
+                # try to normalize prefixes commonly seen:
+                newk = newk.replace("roberta.", "backbone.")
+                newk = newk.replace("encoder.", "backbone.encoder.")
+                cleaned[newk] = v
         else:
-            accuracy_report[component] = {'accuracy_percent': 0.0, 'correct': 0, 'total': 0}
-    
-    # Overall accuracy
-    total_correct = sum(stats['correct'] for stats in results.values())
-    total_tests = sum(stats['total'] for stats in results.values())
-    overall_accuracy = (total_correct / total_tests * 100) if total_tests > 0 else 0.0
-    
-    return {
-        "accuracy_report": accuracy_report,
-        "overall_accuracy_percent": round(overall_accuracy, 2),
-        "total_test_cases": len(test_cases),
-        "pipeline_config": {
-            "preprocessing_enabled": get_pipeline().enable_preprocessing,
-            "confidence_calibration_enabled": get_pipeline().enable_confidence_calibration,
-            "min_confidence_threshold": get_pipeline().min_confidence_threshold
-        }
-    }
-    # --- TESTER SECTION ---
-# Add this at the bottom of your nlu_service.py file
+            raise RuntimeError("Checkpoint does not contain a valid state_dict.")
 
-def run_pipeline_tests():
-    """Comprehensive test suite for the NLU pipeline."""
-    print("=" * 60)
-    print("NLU PIPELINE COMPREHENSIVE TEST SUITE")
-    print("=" * 60)
-    
-    # Test 1: Basic functionality test
-    print("\n1. BASIC FUNCTIONALITY TEST")
-    print("-" * 30)
-    
-    test_texts = [
-        "I love this product!",
-        "Can you help me find my order?",
-        "I'm really angry about the delay",
-        "What time does the store close?",
-        "This is terrible service"
-    ]
-    
-    for i, text in enumerate(test_texts, 1):
-        print(f"\nTest {i}: '{text}'")
+        # try strict load then fallback to some prefixed variants
         try:
-            result = analyze_text(text)
-            print(f"  Status: {result.get('pipeline_status', 'unknown')}")
-            
-            nlu = result.get('nlu_results', {})
-            intent = nlu.get('intent', {})
-            sentiment = nlu.get('sentiment', {})
-            emotion = nlu.get('emotion', {})
-            entities = nlu.get('entities', {})
-            
-            print(f"  Intent: {intent.get('value')} (conf: {intent.get('confidence')})")
-            print(f"  Sentiment: {sentiment.get('value')} (conf: {sentiment.get('confidence')})")
-            print(f"  Emotion: {emotion.get('value')} (conf: {emotion.get('confidence')})")
-            print(f"  Entities: {len(entities.get('value', []))} found")
-            
+            self.model.load_state_dict(cleaned)
+            logger.info("Loaded state_dict with strict=True")
         except Exception as e:
-            print(f"  ERROR: {str(e)}")
-    
-    # Test 2: Enhanced analysis test
-    print("\n\n2. ENHANCED ANALYSIS TEST (Multiple Attempts)")
-    print("-" * 50)
-    
-    enhanced_test_text = "I'm extremely frustrated with your customer service team!"
-    print(f"Testing: '{enhanced_test_text}'")
-    
-    try:
-        enhanced_result = analyze_text_enhanced(enhanced_test_text, attempts=3)
-        print(f"Enhanced Status: {enhanced_result.get('pipeline_status', 'unknown')}")
-        print(f"Processing Time: {enhanced_result.get('processing_time_ms', 0)}ms")
-        
-        quality = enhanced_result.get('quality_indicators', {})
-        print(f"Overall Confidence: {quality.get('overall_confidence')}")
-        print(f"Preprocessing Applied: {quality.get('preprocessing_applied')}")
-        print(f"Confidence Calibration: {quality.get('confidence_calibration_applied')}")
-        
-    except Exception as e:
-        print(f"Enhanced analysis ERROR: {str(e)}")
-    
-    # Test 3: Batch processing test
-    print("\n\n3. BATCH PROCESSING TEST")
-    print("-" * 30)
-    
-    batch_texts = [
-        "Hello, how are you?",
-        "I need to cancel my subscription",
-        "This is amazing quality!",
-        "When will my package arrive?"
-    ]
-    
-    try:
-        batch_results = analyze_batch(batch_texts, enhanced=True)
-        print(f"Batch processed: {len(batch_results)} texts")
-        
-        for i, result in enumerate(batch_results):
-            status = result.get('pipeline_status', 'unknown')
-            print(f"  Text {i+1}: {status}")
-            
-    except Exception as e:
-        print(f"Batch processing ERROR: {str(e)}")
-    
-    # Test 4: Accuracy test with sample data
-    print("\n\n4. ACCURACY TEST WITH SAMPLE DATA")
-    print("-" * 40)
-    
-    sample_test_cases = [
-        {
-            "text": "I love this product so much!",
-            "expected": {
-                "sentiment": "POSITIVE",
-                "emotion": "joy"
-            }
-        },
-        {
-            "text": "Can you help me with my order?",
-            "expected": {
-                "intent": "customer_support",
-                "sentiment": "NEUTRAL"
-            }
-        },
-        {
-            "text": "I'm really upset about this delay",
-            "expected": {
-                "sentiment": "NEGATIVE",
-                "emotion": "anger"
-            }
-        }
-    ]
-    
-    try:
-        accuracy_result = test_accuracy_on_sample(sample_test_cases)
-        print("Accuracy Results:")
-        
-        report = accuracy_result.get('accuracy_report', {})
-        for component, stats in report.items():
-            acc = stats.get('accuracy_percent', 0)
-            correct = stats.get('correct', 0)
-            total = stats.get('total', 0)
-            print(f"  {component.title()}: {acc}% ({correct}/{total})")
-        
-        overall = accuracy_result.get('overall_accuracy_percent', 0)
-        print(f"  Overall: {overall}%")
-        
-    except Exception as e:
-        print(f"Accuracy test ERROR: {str(e)}")
-    
-    # Test 5: Health check
-    print("\n\n5. HEALTH CHECK TEST")
-    print("-" * 25)
-    
-    try:
-        health = health_check()
-        print(f"Pipeline Status: {health.get('pipeline_status', 'unknown')}")
-        
-        components = health.get('components', {})
-        for comp_name, comp_status in components.items():
-            status = comp_status.get('status', 'unknown')
-            print(f"  {comp_name.title()}: {status}")
-        
-        # Show accuracy enhancements
-        enhancements = health.get('accuracy_enhancements', {})
-        print("\nAccuracy Enhancements:")
-        for feature, enabled in enhancements.items():
-            print(f"  {feature}: {enabled}")
-            
-    except Exception as e:
-        print(f"Health check ERROR: {str(e)}")
-    
-    # Test 6: Performance and metrics
-    print("\n\n6. PERFORMANCE METRICS")
-    print("-" * 25)
-    
-    try:
-        metrics = get_metrics()
-        m = metrics.get('metrics', {})
-        
-        print(f"Total Requests: {m.get('total_requests', 0)}")
-        print(f"Success Rate: {m.get('success_rate_percent', 0)}%")
-        print(f"Average Processing Time: {m.get('average_processing_time', 0):.3f}s")
-        print(f"Cache Hit Rate: {m.get('cache_hit_rate_percent', 0)}%")
-        print(f"Low Confidence Filtered: {m.get('low_confidence_filtered', 0)}")
-        
-    except Exception as e:
-        print(f"Metrics ERROR: {str(e)}")
-    
-    # Test 7: Configuration test
-    print("\n\n7. CONFIGURATION TEST")
-    print("-" * 25)
-    
-    try:
-        # Test configuration changes
-        original_threshold = get_pipeline().min_confidence_threshold
-        config_result = configure_pipeline(
-            min_confidence_threshold=0.5,
-            enable_preprocessing=True,
-            enable_confidence_calibration=True
+            logger.warning("Strict load failed: %s. Trying strict=False and a couple of key-mapping heuristics.", e)
+            try:
+                self.model.load_state_dict(cleaned, strict=False)
+                logger.info("Loaded state_dict with strict=False")
+            except Exception as e2:
+                # attempt key-prefix swaps: backbone.<->roberta.
+                remapped = {}
+                for k, v in cleaned.items():
+                    if k.startswith("backbone."):
+                        remapped[k.replace("backbone.", "roberta.")] = v
+                    elif k.startswith("roberta."):
+                        remapped[k.replace("roberta.", "backbone.")] = v
+                    else:
+                        remapped[k] = v
+                try:
+                    self.model.load_state_dict(remapped, strict=False)
+                    logger.info("Loaded remapped state_dict with strict=False")
+                except Exception as e3:
+                    logger.error("All attempts to load state_dict failed: %s", e3)
+                    raise
+
+        self.model.to(self.device)
+        if self.use_fp16 and self.device.type == "cuda":
+            self.model.half()
+        self.model.eval()
+        logger.info("Fallback state-dict model ready.")
+
+    # -------------------- inference --------------------
+    async def process_text(self, text: str) -> Dict[str, Any]:
+        return await asyncio.to_thread(self._run_intent, text)
+
+    def _run_intent(self, text: str) -> Dict[str, Any]:
+        if self.tokenizer is None:
+            self._load_tokenizer_and_label_maps(self._pkg_dir)
+        encoding: BatchEncoding = self.tokenizer(
+            text, return_tensors="pt", padding=True, truncation=True, max_length=512
         )
-        print(f"Configuration applied: {config_result.get('configured', {})}")
-        
-        # Reset to original
-        configure_pipeline(min_confidence_threshold=original_threshold)
-        
-    except Exception as e:
-        print(f"Configuration test ERROR: {str(e)}")
-    
-    print("\n" + "=" * 60)
-    print("TEST SUITE COMPLETED")
-    print("=" * 60)
+        inputs = {k: v.to(self.device) for k, v in encoding.items() if k in ("input_ids", "attention_mask")}
+        with torch.no_grad():
+            out = self.model(**inputs)
+            logits = getattr(out, "logits", out)
+            probs = torch.softmax(logits, dim=-1)
+            pred_id = int(torch.argmax(logits, dim=-1).item())
+            confidence = float(probs[0, pred_id].item())
 
-def run_quick_test():
-    """Quick test for basic functionality."""
-    print("QUICK NLU PIPELINE TEST")
-    print("-" * 25)
-    
-    test_text = "I'm happy with your service!"
-    print(f"Testing: '{test_text}'")
-    
-    try:
-        result = analyze_text(test_text)
-        nlu = result.get('nlu_results', {})
-        
-        print(f"Intent: {nlu.get('intent', {}).get('value')}")
-        print(f"Sentiment: {nlu.get('sentiment', {}).get('value')}")
-        print(f"Emotion: {nlu.get('emotion', {}).get('value')}")
-        print(f"Status: {result.get('pipeline_status')}")
-        print("✓ Basic functionality working!")
-        
-    except Exception as e:
-        print(f"✗ Test failed: {str(e)}")
+        all_intents = {self.id2intent.get(i, str(i)): float(probs[0, i].item()) for i in range(logits.size(-1))}
+        label = self.id2intent.get(pred_id, str(pred_id))
+        return {"intent": {"primary_intent": label, "confidence": confidence, "all_intents": all_intents}}
 
-# Main test runner
-if __name__ == "_main_":
-    import sys
-    
-    if len(sys.argv) > 1 and sys.argv[1] == "quick":
-        run_quick_test()
-    else:
-        run_pipeline_tests()
+    async def determine_intent_and_entities(self, text: str) -> Dict[str, Any]:
+        """Compatibility wrapper (returns only intent-related fields)."""
+        res = await self.process_text(text)
+        intent = res["intent"]
+        return {"labels": intent["primary_intent"], "scores": intent["confidence"], "intent": intent}
