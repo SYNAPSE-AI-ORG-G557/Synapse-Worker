@@ -1,32 +1,52 @@
+# src/services/real/realml.py
 import os
-from typing import List, Dict, Any
-import asyncio 
-# Interface
-# from src.services.interfaces import IMLService
+import logging
+import asyncio
+from typing import List, Dict, Any, Optional
 
-# Summarization (Module 2) - UPDATED to use UltimateExtractiveSummarizer
+from sqlalchemy.ext.asyncio import AsyncSession
+
+# Summarization (Module 2)
 from src.services.real.summarization_service import UltimateExtractiveSummarizer, SummarizerConfig
 
 # LLM Service (Module 5)
 from src.services.real.llm_service import LLMService
+
+# I/O mocks (kept as-is)
 from src.services.mocks.ocr_service_mock import OCRServiceMock
 from src.services.mocks.stt_service_mock import STTServiceMock
 
-from src.services.mocks.nlu_service_mock import NLUServiceMock
-# NEW: Embedding service for RAG
+# Replace the mock NLU with your real service
+from src.services.real.nlu_service import RealNLUService
+
+# RAG / Embedding
 from src.services.real.embedding_service import EmbeddingService
 from src.services.real.vector_store_service import VectorStoreService
-from sqlalchemy.ext.asyncio import AsyncSession
+
+logger = logging.getLogger(__name__)
+logging.basicConfig(level=logging.INFO)
 
 
 class RealMLService:
     """
     Main ML service orchestrator for the AI assistant pipeline.
     Delegates each module to specialized sub-services.
+
+    This version wires the RealNLUService (loaded from a local checkpoint)
+    in place of the previous mock NLU service.
     """
 
-    def __init__(self, device: str = "cpu", use_api: bool = True, api_key: str = None):
-        print("--- RealMLService Initializing ---")
+    def __init__(
+        self,
+        device: str = "cpu",
+        use_api: bool = True,
+        api_key: Optional[str] = None,
+        # NLU-specific settings (new)
+        nlu_checkpoint_path: Optional[str] = None,
+        nlu_model_name: str = "roberta-base",
+        nlu_use_fp16: bool = False,
+    ):
+        logger.info("--- RealMLService Initializing ---")
         self.device = device
         self.use_api = use_api
         self.api_key = api_key
@@ -49,18 +69,34 @@ class RealMLService:
         self.compression_service = UltimateExtractiveSummarizer(config=compression_config)
         self.ocr_service = OCRServiceMock()
         self.stt_service = STTServiceMock()
-        self.nlu_service = NLUServiceMock()
+
+        # --- Replace mock NLU with real NLU ---
+        # If checkpoint is not provided, RealNLUService will still initialize but will raise
+        # FileNotFoundError unless you want to keep using a mock; pass the path to your best_ckpt.pt
+        if nlu_checkpoint_path is None:
+            logger.warning("nlu_checkpoint_path not provided — RealNLUService will try to load default path inside its ctor.")
+        try:
+            self.nlu_service = RealNLUService(
+                checkpoint_path="/code/models/best_package.zip",          # weights-only file   # full checkpoint with mappings
+                model_name="roberta-base",
+                device="cpu"
+            )
+        except Exception as e:
+            # If loading fails, surface the error but keep initialization possible (optional fallback).
+            # You can change this to re-raise if you prefer hard failure.
+            logger.exception("Failed to initialize RealNLUService. If you want a hard failure, re-raise the exception.")
+            raise
 
         # --- MODULE 5: LLM Service ---
         self.llm_service = LLMService(
             use_api=self.use_api, api_key=self.api_key, device=self.device
         )
 
-        # --- NEW: RAG Embedding Service ---
+        # --- RAG Embedding Service ---
         self.embedding_service = EmbeddingService(device=self.device)
-        self.vector_store_service: VectorStoreService = None  # initialized later with session
+        self.vector_store_service: Optional[VectorStoreService] = None  # initialized later with session
 
-        print("--- RealMLService Ready ---")
+        logger.info("--- RealMLService Ready ---")
 
     # --- MODULE 2: Input Compression ---
     async def compress_input_text(self, text: str) -> str:
@@ -68,34 +104,30 @@ class RealMLService:
         Asynchronously runs the CPU-bound summarization in a separate thread.
         """
         try:
-            # This is the magic: run the blocking `summarize` method in a background thread
             compressed_text = await asyncio.to_thread(self.compression_service.summarize, text)
-            
+
             original_words = len(text.split())
             compressed_words = len(compressed_text.split())
             compression_ratio = compressed_words / original_words if original_words > 0 else 0
-            print(f"Text compression: {original_words} -> {compressed_words} words ({compression_ratio:.2%} of original)")
+            logger.info(f"Text compression: {original_words} -> {compressed_words} words ({compression_ratio:.2%} of original)")
             return compressed_text
         except Exception as e:
-            print(f"Warning: Summarization failed ({e}), returning original text")
+            logger.warning(f"Summarization failed ({e}), returning original text")
             return text
 
-    # 👇 (Optional but recommended) CHANGE THIS ONE TOO FOR CONSISTENCY
     async def compress_input_text_with_keywords(self, text: str, keywords: List[str] = None) -> str:
         try:
-            # Use the same async pattern
             compressed_text = await asyncio.to_thread(
                 self.compression_service.summarize, text, custom_keywords=keywords or []
             )
             original_words = len(text.split())
             compressed_words = len(compressed_text.split())
             compression_ratio = compressed_words / original_words if original_words > 0 else 0
-            print(f"Keyword-aware compression: {original_words} -> {compressed_words} words ({compression_ratio:.2%} of original)")
+            logger.info(f"Keyword-aware compression: {original_words} -> {compressed_words} words ({compression_ratio:.2%} of original)")
             return compressed_text
         except Exception as e:
-            print(f"Warning: Keyword-aware summarization failed ({e}), returning original text")
+            logger.warning(f"Keyword-aware summarization failed ({e}), returning original text")
             return text
-            
 
     def compress_input_text_with_target_length(self, text: str, target_sentences: int) -> str:
         try:
@@ -103,18 +135,18 @@ class RealMLService:
             original_words = len(text.split())
             compressed_words = len(compressed_text.split())
             compression_ratio = compressed_words / original_words if original_words > 0 else 0
-            print(f"Length-controlled compression: {original_words} -> {compressed_words} words ({compression_ratio:.2%} of original, ~{target_sentences} sentences)")
+            logger.info(f"Length-controlled compression: {original_words} -> {compressed_words} words ({compression_ratio:.2%} of original, ~{target_sentences} sentences)")
             return compressed_text
         except Exception as e:
-            print(f"Warning: Length-controlled summarization failed ({e}), returning original text")
+            logger.warning(f"Length-controlled summarization failed ({e}), returning original text")
             return text
 
     def reconfigure_compression_service(self, config: SummarizerConfig):
         try:
             self.compression_service = UltimateExtractiveSummarizer(config=config)
-            print("Compression service reconfigured successfully")
+            logger.info("Compression service reconfigured successfully")
         except Exception as e:
-            print(f"Warning: Failed to reconfigure compression service: {e}")
+            logger.warning(f"Failed to reconfigure compression service: {e}")
 
     def get_compression_capabilities(self) -> Dict[str, Any]:
         config = self.compression_service.config
@@ -148,20 +180,25 @@ class RealMLService:
             }
         }
 
-    # --- Placeholder modules ---
+    # --- IO helpers (unchanged) ---
     async def extract_text_from_image(self, image_data: str) -> str:
         return await self.ocr_service.extract_text_from_image(image_data)
 
     async def transcribe_audio(self, audio_data: str) -> str:
         return await self.stt_service.transcribe_audio(audio_data)
 
+    # --- NLU wiring (now uses RealNLUService) ---
     async def determine_intent_and_entities(self, text: str) -> Dict[str, Any]:
+        """
+        Delegates to the real NLU service. RealNLUService.determine_intent_and_entities
+        returns the legacy format expected by the router.
+        """
+        # RealNLUService.determine_intent_and_entities is async in your NLU implementation
         return await self.nlu_service.determine_intent_and_entities(text)
 
     # --- MODULE 5: LLM ---
-    async def synthesize_response_from_context(self, original_query: str, context_chunks: List[str]) -> str:
+    async def synthesize_response_from_context(self, original_query: str, context_chunks: List[str]) -> Dict[str, Any]:
         return await self.llm_service.generate_response(original_query, context_chunks)
-
     # --- RAG: Embedding generation ---
     async def generate_embedding(self, text: str) -> List[float]:
         return await self.embedding_service.generate_embedding(text)
