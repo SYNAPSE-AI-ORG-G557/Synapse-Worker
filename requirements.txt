@@ -27,3 +27,7 @@ torchvision==0.18.1+cpu
 transformers
 nltk
 sentence-transformers
+structlog
+flower
+Jinja2
+nest_asyncio

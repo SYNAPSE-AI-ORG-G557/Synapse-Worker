@@ -1,35 +1,54 @@
 FROM python:3.11-slim-bookworm
 
+# ----------------------------
 # Environment variables
+# ----------------------------
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
-ENV PYTHONPATH=/code/src:$PYTHONPATH  
+ENV PYTHONPATH=/code/src:$PYTHONPATH
+ENV NLTK_DATA=/code/nltk_data
 
-# Install build dependencies and cleanup apt lists to reduce image size
+# ----------------------------
+# Install build dependencies
+# ----------------------------
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends build-essential libpq-dev vim less && \
+    apt-get install -y --no-install-recommends build-essential libpq-dev vim less wget && \
     rm -rf /var/lib/apt/lists/*
 
-# Set working directory inside container
+# ----------------------------
+# Set working directory
+# ----------------------------
 WORKDIR /code
 
-# Copy only requirements.txt first for caching install step
+# ----------------------------
+# Install Python dependencies first (cacheable)
+# ----------------------------
 COPY requirements.txt .
-
-# Upgrade pip and install dependencies from requirements.txt
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
+
+# ----------------------------
+# Download SpaCy model (cacheable layer)
+# ----------------------------
 RUN python -m spacy download en_core_web_sm
-# Copy your source code into the image
-COPY ./src /code/src
 
-# Optional: debug - list all files in /code/src during build to verify structure
-RUN ls -lR /code/src
-
-# Use root user (optional, but usually default in slim images)
-# USER root
+# ----------------------------
+# Download NLTK corpora (cacheable layer)
+# ----------------------------
 RUN mkdir -p /code/nltk_data && \
     python -m nltk.downloader -d /code/nltk_data punkt averaged_perceptron_tagger wordnet
 
-# Default command to start celery worker, with correct app name and log level
+# ----------------------------
+# Copy source code last
+# ----------------------------
+COPY ./src /code/src
+
+# ----------------------------
+# Optional: verify source code
+# ----------------------------
+# RUN ls -lR /code/src
+
+# ----------------------------
+# Default command for Celery worker
+# ----------------------------
 CMD ["celery", "-A", "src.worker:app", "worker", "--loglevel=INFO"]

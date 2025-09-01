@@ -10,7 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.services.real.summarization_service import UltimateExtractiveSummarizer, SummarizerConfig
 
 # LLM Service (Module 5)
-from src.services.real.llm_service import LLMService
+#from src.services.real.llm_service1 import LLMService
+from src.services.real.llm_service import get_llm_service, LLMService
 
 # I/O mocks (kept as-is)
 from src.services.mocks.ocr_service_mock import OCRServiceMock
@@ -42,9 +43,7 @@ class RealMLService:
         use_api: bool = True,
         api_key: Optional[str] = None,
         # NLU-specific settings (new)
-        nlu_checkpoint_path: Optional[str] = None,
-        nlu_model_name: str = "roberta-base",
-        nlu_use_fp16: bool = False,
+        nlu_checkpoint_path: Optional[str] = None
     ):
         logger.info("--- RealMLService Initializing ---")
         self.device = device
@@ -88,10 +87,10 @@ class RealMLService:
             raise
 
         # --- MODULE 5: LLM Service ---
-        self.llm_service = LLMService(
-            use_api=self.use_api, api_key=self.api_key, device=self.device
-        )
-
+        #self.llm_service = LLMService(
+          #  use_api=self.use_api, api_key=self.api_key, device=self.device
+        #)
+        self.llm_service: LLMService = get_llm_service()
         # --- RAG Embedding Service ---
         self.embedding_service = EmbeddingService(device=self.device)
         self.vector_store_service: Optional[VectorStoreService] = None  # initialized later with session
@@ -197,8 +196,13 @@ class RealMLService:
         return await self.nlu_service.determine_intent_and_entities(text)
 
     # --- MODULE 5: LLM ---
-    async def synthesize_response_from_context(self, original_query: str, context_chunks: List[str]) -> Dict[str, Any]:
-        return await self.llm_service.generate_response(original_query, context_chunks)
+    async def synthesize_response_from_context(self, final_prompt: str) -> Dict[str, Any]:
+        """
+        Takes a fully-formed prompt and passes it to the underlying LLM service.
+        """
+        # The llm_service's generate_response method expects a prompt and optional context.
+        # Since our prompt is already complete, we pass an empty list for context_chunks.
+        return await self.llm_service.generate_response(prompt=final_prompt, context_chunks=[])
     # --- RAG: Embedding generation ---
     async def generate_embedding(self, text: str) -> List[float]:
         return await self.embedding_service.generate_embedding(text)

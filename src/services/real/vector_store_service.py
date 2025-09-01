@@ -1,5 +1,3 @@
-# Synapse-Worker/src/services/real/vector_store_service.py
-
 import uuid
 from typing import List, Optional, Dict, Any
 from sqlalchemy import select
@@ -24,6 +22,7 @@ class VectorStoreService:
         user_id: uuid.UUID,
         content: str,
         embedding: List[float],
+        conversation_id: Optional[uuid.UUID] = None, # ++ 1. ADD this parameter ++
         extra_meta: Optional[Dict[str, Any]] = None
     ) -> MemoryEntity:
         """Adds a new memory entity to the database."""
@@ -31,6 +30,7 @@ class VectorStoreService:
 
         new_memory = MemoryEntity(
             user_id=user_id,
+            conversation_id=conversation_id, # ++ 2. PASS it here ++
             content=content,
             embedding=embedding,
             extra_meta=extra_meta or {}
