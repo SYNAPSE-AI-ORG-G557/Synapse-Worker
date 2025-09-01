@@ -34,6 +34,9 @@ class RealRedisService(IRedisService):
 
     def __init__(self, client: redis.Redis):
         self._client = client
+    def get_client(self) -> redis.Redis:
+        """Returns the underlying redis.asyncio.Redis client instance."""
+        return self._client
 
     async def set_job_state(self, job_id: uuid.UUID, state_data: dict):
         """Stores the volatile state of a job in a Redis HASH."""

@@ -69,6 +69,8 @@ class RealNLUService:
         use_fp16: bool = False,
         label_maps: Optional[Dict[str, int]] = None,
         keep_extracted: bool = False,
+        # 🔹 New parameter for multi-label threshold
+        multi_label_threshold: float = 0.5,
     ):
         logger.info("Initializing RealNLUService")
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu") if device is None else torch.device(device)
@@ -79,6 +81,9 @@ class RealNLUService:
         self.use_fp16 = use_fp16
         self._provided_label_maps = label_maps or {}
         self._keep_extracted = keep_extracted
+        # 🔹 Store threshold and multi-label flag
+        self.multi_label_threshold = multi_label_threshold
+        self.is_multi_label = False
 
         # intent maps (may be overwritten)
         self.intent2id: Dict[str, int] = dict(self.DEFAULT_INTENTS)
@@ -113,6 +118,8 @@ class RealNLUService:
                     pass
 
         logger.info("RealNLUService ready. Intents: %s", list(self.intent2id.keys()))
+        if self.is_multi_label:
+            logger.info(f"Multi-label mode enabled with threshold {self.multi_label_threshold}")
 
     # -------------------- package utilities --------------------
     def _prepare_package(self, path: str) -> Tuple[Optional[str], callable]:
@@ -177,6 +184,9 @@ class RealNLUService:
                 if cfg.exists():
                     try:
                         cfgj = json.loads(cfg.read_text(encoding="utf-8"))
+                        # 🔹 Check for multi-label problem type
+                        if cfgj.get("problem_type") == "multi_label_classification":
+                            self.is_multi_label = True
                         id2label = cfgj.get("id2label") or cfgj.get("label2id") or cfgj.get("label_map")
                         if isinstance(id2label, dict):
                             # normalize: id2label may be { "0": "LABEL" } or { "LABEL": 0 }
@@ -221,13 +231,17 @@ class RealNLUService:
                 model = AutoModelForSequenceClassification.from_pretrained(cand, local_files_only=True)
                 # if id2label exists in config, adopt it
                 cfg = getattr(model, "config", None)
-                if cfg and getattr(cfg, "id2label", None):
-                    try:
-                        self.id2intent = {int(k): v for k, v in cfg.id2label.items()}
-                        self.intent2id = {v: k for k, v in self.id2intent.items()}
-                        logger.info("Loaded id2label from model config.")
-                    except Exception:
-                        pass
+                if cfg:
+                    # 🔹 Check for multi-label problem type in the model's config
+                    if getattr(cfg, "problem_type", None) == "multi_label_classification":
+                        self.is_multi_label = True
+                    if getattr(cfg, "id2label", None):
+                        try:
+                            self.id2intent = {int(k): v for k, v in cfg.id2label.items()}
+                            self.intent2id = {v: k for k, v in self.id2intent.items()}
+                            logger.info("Loaded id2label from model config.")
+                        except Exception:
+                            pass
                 self.model = model.to(self.device)
                 if self.use_fp16 and self.device.type == "cuda":
                     self.model.half()
@@ -263,13 +277,17 @@ class RealNLUService:
                 model = AutoModelForSequenceClassification.from_pretrained(parent, local_files_only=True)
                 self.model = model.to(self.device)
                 cfg = getattr(model, "config", None)
-                if cfg and getattr(cfg, "id2label", None):
-                    try:
-                        self.id2intent = {int(k): v for k, v in cfg.id2label.items()}
-                        self.intent2id = {v: k for k, v in self.id2intent.items()}
-                        logger.info("Loaded id2label from model config.")
-                    except Exception:
-                        pass
+                if cfg:
+                    # 🔹 Check for multi-label problem type
+                    if getattr(cfg, "problem_type", None) == "multi_label_classification":
+                        self.is_multi_label = True
+                    if getattr(cfg, "id2label", None):
+                        try:
+                            self.id2intent = {int(k): v for k, v in cfg.id2label.items()}
+                            self.intent2id = {v: k for k, v in self.id2intent.items()}
+                            logger.info("Loaded id2label from model config.")
+                        except Exception:
+                            pass
                 if self.use_fp16 and self.device.type == "cuda":
                     self.model.half()
                 self.model.eval()
@@ -382,19 +400,63 @@ class RealNLUService:
             text, return_tensors="pt", padding=True, truncation=True, max_length=512
         )
         inputs = {k: v.to(self.device) for k, v in encoding.items() if k in ("input_ids", "attention_mask")}
+        
         with torch.no_grad():
             out = self.model(**inputs)
             logits = getattr(out, "logits", out)
-            probs = torch.softmax(logits, dim=-1)
-            pred_id = int(torch.argmax(logits, dim=-1).item())
-            confidence = float(probs[0, pred_id].item())
+            
+            # 🔹 DYNAMICALLY handle single vs multi-label
+            if self.is_multi_label:
+                # Multi-label: Use sigmoid and a threshold
+                probs = torch.sigmoid(logits)
+                predictions = probs[0] > self.multi_label_threshold
+                pred_ids_tensor = predictions.nonzero(as_tuple=False).squeeze(-1)
+                
+                # Fallback to the single best prediction if none are above the threshold
+                if pred_ids_tensor.numel() == 0:
+                    pred_ids_tensor = torch.argmax(logits, dim=-1)
 
-        all_intents = {self.id2intent.get(i, str(i)): float(probs[0, i].item()) for i in range(logits.size(-1))}
-        label = self.id2intent.get(pred_id, str(pred_id))
-        return {"intent": {"primary_intent": label, "confidence": confidence, "all_intents": all_intents}}
+                pred_ids = pred_ids_tensor.tolist()
+                if not isinstance(pred_ids, list): # Ensure it's a list
+                    pred_ids = [pred_ids]
+
+                labels = [self.id2intent.get(pid, str(pid)) for pid in pred_ids]
+                scores = [probs[0, pid].item() for pid in pred_ids]
+                all_intents = {self.id2intent.get(i, str(i)): p.item() for i, p in enumerate(probs[0])}
+
+            else:
+                # Single-label: Use softmax and argmax
+                probs = torch.softmax(logits, dim=-1)
+                pred_id = int(torch.argmax(logits, dim=-1).item())
+                confidence = float(probs[0, pred_id].item())
+                label = self.id2intent.get(pred_id, str(pred_id))
+                
+                # Unify the output structure
+                labels = [label]
+                scores = [confidence]
+                all_intents = {self.id2intent.get(i, str(i)): float(probs[0, i].item()) for i in range(logits.size(-1))}
+
+        # Return a unified structure with lists for labels and scores
+        return {"intent": {"labels": labels, "scores": scores, "all_intents": all_intents}}
 
     async def determine_intent_and_entities(self, text: str) -> Dict[str, Any]:
-        """Compatibility wrapper (returns only intent-related fields)."""
+        """Compatibility wrapper that processes raw labels for multi-intent output."""
         res = await self.process_text(text)
-        intent = res["intent"]
-        return {"labels": intent["primary_intent"], "scores": intent["confidence"], "intent": intent}
+        intent_data = res["intent"]
+        
+        raw_labels = intent_data.get("labels", [])
+        scores = intent_data.get("scores", [])
+        
+        # 🔹 Process labels that may contain "||"
+        final_labels = set()
+        for label in raw_labels:
+            final_labels.update(label.split('||'))
+            
+        # For the simplified 'scores' field, return the highest score among predicted labels
+        top_score = max(scores) if scores else 0.0
+
+        return {
+            "labels": list(final_labels) or ["unknown"], # Return a flat list of base intents
+            "scores": top_score,
+            "intent": intent_data # Keep the detailed original data
+        }

@@ -1,5 +1,6 @@
 # In: Synapse-Backend/src/core/celery_app.py
 
+#from src.worker import app as celery_app
 from celery import Celery
 from src.core.config import settings # Import settings from your config file
 
