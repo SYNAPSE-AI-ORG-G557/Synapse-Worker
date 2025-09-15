@@ -1,7 +1,3 @@
-# File: src/worker.py
-
-import nest_asyncio # ++ 1. IMPORT ++
-nest_asyncio.apply() # ++ 2. APPLY THE PATCH ++
 import json
 import structlog
 from celery import Celery
@@ -11,13 +7,12 @@ from celery.signals import (
     task_postrun,
     after_setup_logger,
     after_setup_task_logger,
-    worker_process_init  # 🔹 1. Import the signal
+    worker_process_init
 )
 from src.core.config import settings
 from src.core.logging_config import setup_logging
-from src.services.main_service import initialize_ml_service  # 🔹 2. Import the initializer
+from src.services.main_service import initialize_ml_service
 
-# ... (Queue, App, and ResilientTask definitions remain the same) ...
 # --- Queue and Exchange Definitions ---
 default_exchange = Exchange('default', type='direct')
 dead_letter_exchange = Exchange('dead_letter_exchange', type='direct')
@@ -41,6 +36,9 @@ app.conf.update(
     task_default_queue='cpu_light',
     task_default_exchange='default',
     task_default_routing_key='cpu_light',
+    task_serializer="json",
+    result_serializer="json",
+    accept_content=["json"],
 )
 app.conf.task_routes = {
     'src.tasks.gpu_heavy_tasks.*': {'queue': 'gpu'},
@@ -69,17 +67,17 @@ class ResilientTask(app.Task):
 def setup_celery_logging(**kwargs):
     setup_logging()
     
-# 🔹 3. Add the signal handler to pre-load models
+# --- Worker Initialization ---
 @worker_process_init.connect
 def on_worker_process_init(**kwargs):
     """
-    This function is called by Celery when a worker process starts.
-    It calls our initializer to pre-load all ML models into memory.
+    Called when a prefork worker process starts.
+    It pre-loads ML models. DB connections are handled by session_manager.
     """
-    print("--- Celery Worker Process Starting ---")
+    print("--- [WORKER_INIT] Celery Worker Process Starting ---")
     initialize_ml_service()
 
-# --- Context Management Signals (remain the same) ---
+# --- Context Management Signals ---
 @task_prerun.connect
 def on_task_prerun(task_id, task, args, **kwargs):
     job_id = "unknown"

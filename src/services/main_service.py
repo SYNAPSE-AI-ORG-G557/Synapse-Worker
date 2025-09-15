@@ -1,16 +1,13 @@
-# File: src/services/main_service.py
-
+from contextlib import asynccontextmanager
+from typing import AsyncGenerator
 from src.services.real.real_ml import RealMLService
 from src.core.config import settings
 
-# 🔹 1. Global placeholder for the service instance
+# This global instance holds the heavy, synchronously-loaded models
 ml_service_instance: RealMLService = None
 
 def initialize_ml_service():
-    """
-    Loads the ML models and initializes the RealMLService singleton.
-    This function should be called once when each Celery worker process starts.
-    """
+    """Loads the synchronous parts of the ML service (e.g., models)."""
     global ml_service_instance
     if ml_service_instance is None:
         print("--- [WORKER_INIT] Initializing ML Models for Worker Process ---")
@@ -21,11 +18,16 @@ def initialize_ml_service():
         )
         print("--- [WORKER_INIT] ML Models Loaded and Ready ---")
 
-def get_ml_service() -> RealMLService:
+@asynccontextmanager
+async def ml_service_context() -> AsyncGenerator[RealMLService, None]:
     """
-    Returns the pre-initialized singleton instance of the RealMLService.
+    Provides the ML service as an async context manager,
+    handling the lifecycle of its internal async resources.
     """
     if ml_service_instance is None:
-        # This will only happen if the worker_process_init signal fails.
-        raise RuntimeError("ML service was not initialized. Check Celery worker signals.")
-    return ml_service_instance
+        raise RuntimeError("ML service was not initialized.")
+    
+    # The __aenter__ and __aexit__ methods we added to RealMLService
+    # will be called automatically by this 'async with' statement.
+    async with ml_service_instance as service:
+        yield service

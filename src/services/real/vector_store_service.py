@@ -1,63 +1,77 @@
 import uuid
-from typing import List, Optional, Dict, Any
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-from pgvector.sqlalchemy import Vector
+from typing import List, Optional
+from qdrant_client import AsyncQdrantClient, models
+from src.core.config import settings
+from src.services.interfaces._vector_store import IVectorStoreService
 
-# Import your MemoryEntity model
-from src.db.models import MemoryEntity
 
-class VectorStoreService:
+class RealVectorStoreService(IVectorStoreService):
     """
-    Service for storing and querying MemoryEntity objects in PostgreSQL with pgvector.
+    Real implementation of the vector store service using Qdrant.
+    This service is responsible for vector search and storage.
     """
 
-    def __init__(self, session: AsyncSession):
-        print("--- VectorStoreService Initializing ---")
-        self._session = session
-        print("--- VectorStoreService Ready ---")
+    _collection_name: str = "synapse_memory"
 
-    async def add_memory(
+    def __init__(self):
+        self._client = AsyncQdrantClient(
+            host=settings.QDRANT_HOST,
+            port=settings.QDRANT_PORT,
+            grpc_port=settings.QDRANT_GRPC_PORT,
+            prefer_grpc=True,
+        )
+
+    async def initialize_store(self):
+        """Ensures the required collection exists in Qdrant."""
+        try:
+            await self._client.get_collection(collection_name=self._collection_name)
+            print(f"Vector collection '{self._collection_name}' already exists.")
+        except Exception:
+            print(f"Vector collection '{self._collection_name}' not found. Creating...")
+            await self._client.create_collection(
+                collection_name=self._collection_name,
+                vectors_config=models.VectorParams(
+                    size=768,  # Size for BGE embedding model
+                    distance=models.Distance.COSINE,
+                ),
+            )
+            print("Collection created successfully.")
+
+    async def add_document_to_memory(
+        self, doc_id: uuid.UUID, embedding: List[float], metadata: dict
+    ):
+        """Adds or updates a single document vector in the Qdrant collection."""
+        point = models.PointStruct(
+            id=str(doc_id),
+            vector=embedding,
+            payload=metadata
+        )
+        await self._client.upsert(
+            collection_name=self._collection_name,
+            points=[point],
+            wait=True
+        )
+
+    async def query_similar_documents(
         self,
-        user_id: uuid.UUID,
-        content: str,
         embedding: List[float],
-        conversation_id: Optional[uuid.UUID] = None, # ++ 1. ADD this parameter ++
-        extra_meta: Optional[Dict[str, Any]] = None
-    ) -> MemoryEntity:
-        """Adds a new memory entity to the database."""
-        print(f"VECTOR_DB: Storing new memory for user {user_id}.")
-
-        new_memory = MemoryEntity(
-            user_id=user_id,
-            conversation_id=conversation_id, # ++ 2. PASS it here ++
-            content=content,
-            embedding=embedding,
-            extra_meta=extra_meta or {}
+        top_k: int = 5,
+        metadata_filter: Optional[dict] = None,
+    ) -> List[dict]:
+        """Queries Qdrant for documents similar to the given embedding."""
+        qdrant_filter = models.Filter(**metadata_filter) if metadata_filter else None
+        search_result = await self._client.search(
+            collection_name=self._collection_name,
+            query_vector=embedding,
+            query_filter=qdrant_filter,
+            limit=top_k,
+            with_payload=True,
         )
-        self._session.add(new_memory)
-        await self._session.commit()
-        await self._session.refresh(new_memory)
-        return new_memory
+        return [
+            {"id": point.id, "score": point.score, "payload": point.payload}
+            for point in search_result
+        ]
 
-    async def query_memories(
-        self,
-        user_id: uuid.UUID,
-        query_embedding: List[float],
-        top_k: int = 5
-    ) -> List[MemoryEntity]:
-        """
-        Queries the vector store for memories similar to the given embedding,
-        filtered by the user_id for personalization.
-        """
-        print(f"VECTOR_DB: Searching for top {top_k} memories for user {user_id}.")
-
-        stmt = (
-            select(MemoryEntity)
-            .where(MemoryEntity.user_id == user_id)
-            .order_by(MemoryEntity.embedding.cosine_distance(query_embedding))
-            .limit(top_k)
-        )
-
-        result = await self._session.execute(stmt)
-        return result.scalars().all()
+    async def close(self):
+        """Closes the connection to the Qdrant client."""
+        await self._client.close()

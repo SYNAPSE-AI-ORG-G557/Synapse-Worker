@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>User Directory</title>
+  <!-- Bootstrap CSS -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    body { background-color: #f8f9fa; }
+    #userCards { display: flex; flex-wrap: wrap; gap: 1rem; }
+    .card { width: 300px; }
+  </style>
+</head>
+<body>
+
+  <!-- Header -->
+  <nav class="navbar navbar-dark bg-dark mb-4">
+    <div class="container-fluid">
+      <span class="navbar-brand mb-0 h1">User Directory</span>
+      <button class="btn btn-outline-light" id="reloadBtn">Reload Users</button>
+    </div>
+  </nav>
+
+  <!-- Search Bar -->
+  <div class="container mb-3">
+    <input type="text" id="searchInput" class="form-control" placeholder="Search by name...">
+  </div>
+
+  <!-- Main Content -->
+  <div class="container">
+    <div id="loading" class="text-center text-primary fw-bold">Loading...</div>
+    <div id="error" class="text-center text-danger fw-bold d-none">Failed to fetch users</div>
+    <div id="userCards"></div>
+  </div>
+
+  <!-- Script -->
+  <script>
+    const API_URL = "https://jsonplaceholder.typicode.com/users";
+    const userCards = document.getElementById("userCards");
+    const loading = document.getElementById("loading");
+    const errorMsg = document.getElementById("error");
+    const reloadBtn = document.getElementById("reloadBtn");
+    const searchInput = document.getElementById("searchInput");
+
+    let users = [];
+
+    // Fetch Users
+    async function fetchUsers() {
+      try {
+        showLoading(true);
+        errorMsg.classList.add("d-none");
+        const response = await fetch(API_URL);
+        if (!response.ok) throw new Error("Network error");
+        users = await response.json();
+        displayUsers(users);
+      } catch (err) {
+        errorMsg.classList.remove("d-none");
+      } finally {
+        showLoading(false);
+      }
+    }
+
+    // Display Users
+    function displayUsers(userList) {
+      userCards.innerHTML = "";
+      if (userList.length === 0) {
+        userCards.innerHTML = `<p class="text-center text-muted">No users found</p>`;
+        return;
+      }
+      userList.forEach(user => {
+        const card = document.createElement("div");
+        card.className = "card shadow-sm";
+        card.innerHTML = `
+          <div class="card-body">
+            <h5 class="card-title">${user.name}</h5>
+            <p class="card-text">
+              <strong>Username:</strong> ${user.username} <br>
+              <strong>Email:</strong> ${user.email} <br>
+              <strong>City:</strong> ${user.address.city} <br>
+              <strong>Company:</strong> ${user.company.name}
+            </p>
+          </div>
+        `;
+        userCards.appendChild(card);
+      });
+    }
+
+    // Show/Hide Loading
+    function showLoading(isLoading) {
+      loading.style.display = isLoading ? "block" : "none";
+    }
+
+    // Reload Button
+    reloadBtn.addEventListener("click", fetchUsers);
+
+    // Search Filter
+    searchInput.addEventListener("input", (e) => {
+      const searchText = e.target.value.toLowerCase();
+      const filteredUsers = users.filter(user =>
+        user.name.toLowerCase().includes(searchText)
+      );
+      displayUsers(filteredUsers);
+    });
+
+    // Initial Fetch
+    fetchUsers();
+  </script>
+</body>
+</html>
