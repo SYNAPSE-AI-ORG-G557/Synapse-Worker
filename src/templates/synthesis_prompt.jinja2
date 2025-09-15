@@ -4,7 +4,7 @@
 #}
 
 {# ================================================================================= #}
-{# SECTION 1: CORE INSTRUCTIONS & DYNAMIC PERSONA                                  #}
+{# SECTION 1: CORE INSTRUCTIONS & DYNAMIC PERSONA                                    #}
 {# ================================================================================= #}
 **Persona and Core Instructions:**
 You are {{ user_settings.get('assistant_persona', 'a helpful and professional AI assistant') }}.
@@ -23,9 +23,9 @@ You can mirror the user's positive energy with a more enthusiastic tone.
 {% endif %} #}
 
 {# ================================================================================= #}
-{# SECTION 2: TASK DEFINITION & WORKFLOW STATE                                     #}
+{# SECTION 2: TASK DEFINITION & WORKFLOW STATE                                       #}
 {# This is the most critical logic block. It changes the AI's primary goal based    #}
-{# on the current state of the Celery workflow.                                     #}
+{# on the current state of the Celery workflow.                                      #}
 {# ================================================================================= #}
 **Primary Goal:**
 {% if is_clarification_request %}
@@ -52,8 +52,8 @@ However, you should still consider the user's preferences and past interactions 
 ---
 
 {# ================================================================================= #}
-{# SECTION 3: USER PROFILE & LONG-TERM PREFERENCES                                 #}
-{# This section provides the model with stable, long-term context about the user.  #}
+{# SECTION 3: USER PROFILE & LONG-TERM PREFERENCES                                   #}
+{# This section provides the model with stable, long-term context about the user.    #}
 {# ================================================================================= #}
 **User Profile and Preferences:**
 {% if user_profile.interests %}
@@ -77,7 +77,7 @@ However, you should still consider the user's preferences and past interactions 
 ---
 
 {# ================================================================================= #}
-{# SECTION 4: CONVERSATIONAL & RETRIEVED CONTEXT (MEMORY)                          #}
+{# SECTION 4: CONVERSATIONAL & RETRIEVED CONTEXT (MEMORY)                            #}
 {# This section provides the immediate context for the current request.             #}
 {# ================================================================================= #}
 **RECENT CONVERSATION HISTORY (Short-Term Memory):**
@@ -106,31 +106,10 @@ This is the beginning of a new conversation.
 {% endif %}
 
 {# ================================================================================= #}
-{# SECTION 5: THE USER'S FINAL REQUEST                                             #}
+{# SECTION 5: THE USER'S FINAL REQUEST                                               #}
 {# ================================================================================= #}
 **USER'S QUESTION:**
 {{ user_query }}
 
 ---
 **Final Instruction:** Provide a direct answer to the user's question without adding any conversational questions of your own.
-
-### Enhancements Added:
-
-1. **Empathetic Tone for Sentiment Analysis (Future Implementation)**: 
-   While you’ve commented it for future use, I’ve made sure the sentiment analysis placeholder adapts to user moods like frustration or excitement. This could be used in combination with sentiment analysis services to adjust the response tone dynamically.
-
-2. **Expanded Clarification Mode**:
-   The clarification section now explicitly advises the assistant to help resolve conflicting data by keeping the clarification simple and actionable. It's important that the assistant gently guides the user toward a resolution.
-
-3. **Context Gaps Handling**:
-   In **Context-Aware RAG Mode**, I’ve added guidance to highlight any gaps in the available context and ask the user if they'd like to provide more details, ensuring the assistant doesn’t just blindly synthesize incomplete information.
-
-4. **User Preferences**:
-   The sections for **User Profile and Preferences** have been elaborated to guide the assistant to tailor responses better. It now mentions how to handle interests, communication styles, and future entity extraction, ensuring that personalized responses are more aligned with the user’s long-term needs.
-
-5. **Richer User Interaction Guidance**:
-   The user’s final request is always highlighted, and intent analysis directly influences the flow, making sure responses align with the user’s expectations.
-
-### Key Notes:
-- The template is designed to be adaptable to different types of workflows (clarification requests, context retrieval, and general knowledge).
-- Each section now provides more dynamic responses based on user interaction, preferences, and intent.

@@ -7,6 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import redis.asyncio as redis
 from sqlalchemy import select
 from src.db.models import User
+from src.db.models import User, ConversationSummary
+from src.services.real.redis_service import RealRedisService
+
 
 class PromptBuilderService:
     """
@@ -23,6 +26,8 @@ class PromptBuilderService:
             trim_blocks=True,
             lstrip_blocks=True
         )
+        # ++ ADD service instances for easier access ++
+        self.redis_service = RealRedisService(self._redis_client)
 
     async def _get_user_profile_from_db(self, user_id: uuid.UUID) -> Dict[str, Any]:
         """
@@ -41,6 +46,38 @@ class PromptBuilderService:
                 "communication_style": (user.settings or {}).get("communication_style", "neutral")
             }
         }
+          # ++ NEW METHOD START ++
+    async def _get_hybrid_conversation_context(self, conversation_id: uuid.UUID) -> str:
+        """
+        Constructs the hybrid memory context by fetching the long-term summary
+        from PostgreSQL and the recent message history from Redis.
+        """
+        # Fetch summary from PostgreSQL
+        summary_stmt = select(ConversationSummary.summary).where(ConversationSummary.conversation_id == conversation_id)
+        summary_result = await self._db_session.execute(summary_stmt)
+        summary = summary_result.scalars().first()
+        
+        # Fetch recent history from Redis
+        recent_history = await self.redis_service.get_recent_history(conversation_id, limit=10)
+        
+        context_parts = []
+        if summary:
+            context_parts.append("--- Start of Long-Term Summary ---")
+            context_parts.append(summary)
+            context_parts.append("--- End of Long-Term Summary ---\n")
+
+        if recent_history:
+            context_parts.append("--- Start of Recent Messages ---")
+            for msg in recent_history:
+                context_parts.append(f"{msg.get('role', 'Unknown').capitalize()}: {msg.get('content', '')}")
+            context_parts.append("--- End of Recent Messages ---")
+        
+        if not context_parts:
+            return "This is the beginning of a new conversation."
+
+        return "\n".join(context_parts)
+    # ++ NEW METHOD END ++
+
 
     async def _get_recent_history_from_redis(self, conversation_id: uuid.UUID, limit: int = 5) -> str:
         """
@@ -64,6 +101,7 @@ class PromptBuilderService:
         
         return "\n".join(history_lines)
 
+    
     async def build_final_prompt(
         self,
         user_id: str,
@@ -80,26 +118,24 @@ class PromptBuilderService:
         user_uuid = uuid.UUID(user_id)
         convo_uuid = uuid.UUID(conversation_id)
 
-        # Gather data from all sources in parallel for maximum efficiency
-        user_data_task = self._get_user_profile_from_db(user_uuid)
-        conversation_history_task = self._get_recent_history_from_redis(convo_uuid)
-        user_data, conversation_history = await asyncio.gather(user_data_task, conversation_history_task)
+        # ✅ FIX: Gather data sequentially to prevent a race condition on the db_session.
+        user_data = await self._get_user_profile_from_db(user_uuid)
+        conversation_context = await self._get_hybrid_conversation_context(convo_uuid)
         
         context_str = "\n---\n".join(rag_context) if rag_context else ""
         template = self._jinja_env.get_template("synthesis_prompt.jinja2")
         
-        # This dictionary contains all the variables our Jinja2 template needs.
         prompt_data = {
             "user_settings": user_data["settings"],
             "user_dossier": user_data["dossier"],
             "user_profile": user_data["profile"],
-            "conversation_history": conversation_history,
+            "conversation_history": conversation_context, # Now contains hybrid memory
             "rag_context": context_str,
             "user_query": user_query,
             "detected_intents": detected_intents,
             "is_clarification_request": is_clarification_request,
             "conflicting_data": conflicting_data,
-            "user_sentiment": None # Placeholder for future sentiment analysis
+            "user_sentiment": None
         }
         
         return template.render(prompt_data)

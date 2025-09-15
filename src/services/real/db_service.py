@@ -5,21 +5,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 
 from src.schemas.job import JobCreate, JobStatus, JobStateEnum
-from src.db.models import ProcessingJob, User
+from src.db.models import ProcessingJob, User, ChatMessage, ConversationSummary
 
 
 class RealDatabaseService:
     def __init__(self, session: AsyncSession):
         self._session = session
 
-    # -- REMOVED: The _get_or_create_test_user method is no longer needed --
-
     async def create_job(self, job_id: uuid.UUID, job_data: JobCreate) -> JobStatus:
         """Creates a new job record in the 'processing_jobs' table."""
         
         new_job = ProcessingJob(
             uuid=job_id,
-            # ++ FIX: Use the actual user_id from the job data ++
             user_id=job_data.user_id, 
             job_type=job_data.input_type,
             status=JobStateEnum.PENDING.value,
@@ -94,18 +91,51 @@ class RealDatabaseService:
             result=job.result_data,
         )
 
-    # ... (add_job_history_event method remains the same) ...
-
     async def add_job_history_event(
         self, job_id: uuid.UUID, event_description: str
     ) -> List[str]:
         # This placeholder function is fine as is
         print(f"HISTORY for {job_id}: {event_description}")
         return [event_description]
-     # --- FIX: Add this method to the class ---
-    def get_session(self) -> AsyncSession:
+    
+    # --- Methods for Conversational Memory ---
+    async def add_chat_message(
+        self,
+        *,
+        user_id: uuid.UUID,
+        conversation_id: uuid.UUID,
+        role: str,
+        content: str,
+        job_id: Optional[uuid.UUID] = None,
+        extra_meta: Optional[dict] = None
+    ) -> ChatMessage:
+        """Creates and saves a new chat message to the database."""
+        new_message = ChatMessage(
+            user_id=user_id,
+            conversation_id=conversation_id,
+            role=role,
+            content=content,
+            job_id=job_id,
+            extra_meta=extra_meta
+        )
+        self._session.add(new_message)
+        await self._session.commit()
+        await self._session.refresh(new_message)
+        return new_message
+
+    async def get_conversation_message_count(self, conversation_id: uuid.UUID) -> int:
+        """Counts the total number of messages in a given conversation."""
+        stmt = select(func.count(ChatMessage.uuid)).where(ChatMessage.conversation_id == conversation_id)
+        result = await self._session.execute(stmt)
+        count = result.scalars().first()
+        return count if count is not None else 0
+
+    async def get_conversation_summary(self, conversation_id: uuid.UUID) -> Optional[str]:
         """
-        Returns the underlying SQLAlchemy AsyncSession object.
-        This allows services like VectorStoreService to get direct session access.
+        Retrieves the most recent summary for a given conversation.
+        Returns the summary text or None if no summary exists.
         """
-        return self._session
+        stmt = select(ConversationSummary.summary).where(ConversationSummary.conversation_id == conversation_id)
+        result = await self._session.execute(stmt)
+        summary = result.scalars().first()
+        return summary

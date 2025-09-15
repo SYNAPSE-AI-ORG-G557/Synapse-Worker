@@ -1,7 +1,7 @@
 # Core worker dependencies
 celery
 redis
-
+aiohttp>=3.9.0
 # Config & ORM
 pydantic>=2.0
 pydantic-settings>=2.0
