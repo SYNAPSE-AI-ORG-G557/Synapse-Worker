@@ -1,3 +1,5 @@
+# FILE: src/services/real/prompt_builder_service.py
+
 import uuid
 import json
 import asyncio
@@ -26,7 +28,6 @@ class PromptBuilderService:
             trim_blocks=True,
             lstrip_blocks=True
         )
-        # ++ ADD service instances for easier access ++
         self.redis_service = RealRedisService(self._redis_client)
 
     async def _get_user_profile_from_db(self, user_id: uuid.UUID) -> Dict[str, Any]:
@@ -46,7 +47,7 @@ class PromptBuilderService:
                 "communication_style": (user.settings or {}).get("communication_style", "neutral")
             }
         }
-          # ++ NEW METHOD START ++
+
     async def _get_hybrid_conversation_context(self, conversation_id: uuid.UUID) -> str:
         """
         Constructs the hybrid memory context by fetching the long-term summary
@@ -76,8 +77,6 @@ class PromptBuilderService:
             return "This is the beginning of a new conversation."
 
         return "\n".join(context_parts)
-    # ++ NEW METHOD END ++
-
 
     async def _get_recent_history_from_redis(self, conversation_id: uuid.UUID, limit: int = 5) -> str:
         """
@@ -90,17 +89,15 @@ class PromptBuilderService:
         if not recent_messages_json:
             return ""
 
-        history_lines =history_lines = []
+        history_lines = []
         for msg_json in recent_messages_json:
             try:
                 msg = json.loads(msg_json)
                 history_lines.append(f"- {msg.get('role', 'Unknown').capitalize()}: {msg.get('content', '')}")
             except (json.JSONDecodeError, TypeError):
-                # Handle cases where a non-JSON string might be in the list
                 history_lines.append(f"- Unknown: {msg_json}")
         
         return "\n".join(history_lines)
-
     
     async def build_final_prompt(
         self,
@@ -109,6 +106,7 @@ class PromptBuilderService:
         user_query: str,
         detected_intents: List[str],
         rag_context: Optional[List[str]] = None,
+        was_info_stored: bool = False, # ✅ FIX: Accept the new argument
         is_clarification_request: bool = False,
         conflicting_data: Optional[str] = None
     ) -> str:
@@ -118,7 +116,7 @@ class PromptBuilderService:
         user_uuid = uuid.UUID(user_id)
         convo_uuid = uuid.UUID(conversation_id)
 
-        # ✅ FIX: Gather data sequentially to prevent a race condition on the db_session.
+        # Gather data sequentially
         user_data = await self._get_user_profile_from_db(user_uuid)
         conversation_context = await self._get_hybrid_conversation_context(convo_uuid)
         
@@ -129,10 +127,11 @@ class PromptBuilderService:
             "user_settings": user_data["settings"],
             "user_dossier": user_data["dossier"],
             "user_profile": user_data["profile"],
-            "conversation_history": conversation_context, # Now contains hybrid memory
+            "conversation_history": conversation_context,
             "rag_context": context_str,
             "user_query": user_query,
             "detected_intents": detected_intents,
+            "was_info_stored": was_info_stored, # ✅ FIX: Pass the flag to the template
             "is_clarification_request": is_clarification_request,
             "conflicting_data": conflicting_data,
             "user_sentiment": None
