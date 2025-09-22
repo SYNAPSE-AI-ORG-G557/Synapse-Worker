@@ -29,7 +29,14 @@ class RealMLService:
         self.compression_service = UltimateExtractiveSummarizer()
         self.ocr_service = OCRServiceMock()
         self.stt_service = STTServiceMock()
-        self.nlu_service = RealNLUService(checkpoint_path="/code/models/best_package.zip", device="cpu")
+        
+        # ✨ MODIFIED: Update the constructor call to pass paths for BOTH models.
+        self.nlu_service = RealNLUService(
+            intent_checkpoint_path="/code/models/intent.zip",
+            entity_checkpoint_path="/code/models/entity.zip", # ✅ ADD: Path to your NER model
+            device="cpu"
+        )
+        
         self.embedding_service = EmbeddingService(device=device)
         self.llm_service = get_llm_service()
         self.vector_store_service = RealVectorStoreService()
@@ -47,15 +54,8 @@ class RealMLService:
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         """Cleans up short-lived async resources."""
-        # Clean up the aiohttp session as it's good practice per-request.
         if self.http_session and not self.http_session.closed:
             await self.http_session.close()
-
-        # ❌ BUG: We were closing the long-lived Qdrant connection here.
-        # await self.vector_store_service.close()
-        
-        # ✅ FIX: Do NOT close the vector_store_service. It's a long-lived client
-        # that should persist for the entire life of the worker process.
         pass
 
     # --- RAG methods with correct separation of concerns ---
