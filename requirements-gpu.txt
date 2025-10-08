@@ -1,0 +1,10 @@
+git+https://github.com/openai/whisper.git
+soundfile
+ffmpeg-python
+pytesseract
+easyocr
+opencv-python-headless
+Pillow
+python-magic
+PyMuPDF
+python-docx

@@ -1,54 +1,67 @@
-# Create this new file at: Synapse-Worker/src/services/real/embedding_service.py
-
 import asyncio
 from typing import List
+import logging
+import torch
+import numpy as np
+# --- FIX: Import the standard SentenceTransformer class ---
 from sentence_transformers import SentenceTransformer
+
+logger = logging.getLogger(__name__)
 
 class EmbeddingService:
     """
-    A dedicated service for the embedding part of Module 4: RAG.
-    It uses a SentenceTransformer model to convert text into vector embeddings.
+    A dedicated service for creating vector embeddings from text using a
+    sentence-transformer model from the Hugging Face Hub.
+    Models are EAGERLY loaded on initialization.
     """
     _model = None
+    _tokenizer = None
 
     def __init__(self, device: str = "cpu"):
-        print("--- EmbeddingService Initializing ---")
+        # --- FIX: Point to the model on the Hugging Face Hub ---
+        self.model_name_or_path = "BAAI/bge-base-en-v1.5"
         self.device = device
-        self.model_name = "BAAI/bge-base-en-v1.5"
-        self._lazy_load_model()
-        print("--- EmbeddingService Ready ---")
 
-    def _lazy_load_model(self):
-        """
-        Loads the SentenceTransformer model only when it's first needed.
-        This is the "load-once" principle in action.
-        """
-        if self._model is None:
-            print(f"Lazily loading embedding model ({self.model_name}) onto {self.device.upper()}...")
-            # The library handles downloading the model from the Hub on the first run.
-            self._model = SentenceTransformer(self.model_name, device=self.device)
-            print("Embedding model loaded successfully.")
+        # --- Eager Loading Logic ---
+        logger.info(f"Eagerly loading sentence-transformer model '{self.model_name_or_path}' onto device: {self.device}")
+        try:
+            # --- FIX: Load the model using the SentenceTransformer class ---
+            self._model = SentenceTransformer(
+                self.model_name_or_path,
+                device=self.device
+            )
+            logger.info("Sentence-transformer model loaded successfully.")
+        except Exception as e:
+            logger.error(f"Failed to load sentence-transformer model '{self.model_name_or_path}': {e}")
+            raise
+
+    def _run_inference(self, text: str) -> np.ndarray:
+        """Helper function to run the actual model inference."""
+        # --- The .encode() method works perfectly for SentenceTransformer models ---
+        # It handles tokenization, pooling, and normalization internally.
+        embedding = self._model.encode(text, normalize_embeddings=True)
+        return embedding
 
     async def generate_embedding(self, text: str) -> List[float]:
         """
         Generates a vector embedding for a single string of text.
-        This is an async wrapper around a synchronous, CPU-bound library call.
         """
-        print(f"EMBEDDING: Generating vector for text: '{text[:50]}...'")
-        
+        if self._model is None:
+            logger.error("Embedding model is not loaded.")
+            # Provide a fallback dimension if model loading failed
+            return [0.0] * 768 # Default dimension for 'bge-base'
+
         loop = asyncio.get_running_loop()
 
-        def _encode():
-            # The actual model inference is a synchronous, blocking call.
-            # Normalizing embeddings is a best practice for cosine similarity search.
-            embedding = self._model.encode(text, normalize_embeddings=True)
-            return embedding.tolist()
-
         try:
-            # We run the synchronous _encode function in a separate thread
-            # to avoid blocking the main asyncio event loop.
-            return await loop.run_in_executor(None, _encode)
+            embedding = await loop.run_in_executor(
+                None,
+                self._run_inference,
+                text
+            )
+            # The output of encode is already a NumPy array, so we convert it to a list
+            return embedding.tolist()
         except Exception as e:
-            print(f"Error during embedding generation: {e}")
-            # On failure, return a zero-vector of the correct dimension.
+            logger.error(f"Error during embedding generation: {e}")
+            # --- FIX: Use a robust method to get the model's embedding dimension for the fallback ---
             return [0.0] * self._model.get_sentence_embedding_dimension()

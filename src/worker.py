@@ -1,3 +1,20 @@
+# FILE: src/worker.py
+
+import multiprocessing
+
+# ✨ FIX: Set the start method to 'spawn' for CUDA compatibility.
+# This MUST be done at the very top, before other imports that might
+# use multiprocessing, to avoid a RuntimeError.
+try:
+    multiprocessing.set_start_method("spawn", force=True)
+    print("--- Multiprocessing start method set to 'spawn' ---")
+except RuntimeError:
+    # This can happen if the context is already set. We can ignore it
+    # if the method is already what we want.
+    if multiprocessing.get_start_method() != "spawn":
+        print("!!! Could not set multiprocessing start method to 'spawn' !!!")
+        pass
+
 import json
 import structlog
 from celery import Celery

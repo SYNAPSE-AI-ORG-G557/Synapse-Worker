@@ -1,0 +1,23 @@
+# requirements-ml.txt
+
+# Summarization & NLP (lightweight)
+spacy
+pytextrank
+scikit-learn
+numpy
+
+# Google Generative AI SDK
+google-generativeai
+
+# General ML
+transformers
+nltk
+sentence-transformers
+optimum[onnxruntime, sentence-transformers]
+
+# OCR dependencies
+opencv-python-headless
+pytesseract
+easyocr
+torch
+Pillow
