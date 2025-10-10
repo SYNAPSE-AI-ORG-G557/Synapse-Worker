@@ -400,7 +400,7 @@ class AnthropicProvider(BaseLLMProvider):
 
 
 class GoogleProvider(BaseLLMProvider):
-    def __init__(self, model_name: str = "gemini-1.5-flash", api_key: Optional[str] = None, **kwargs):
+    def __init__(self, model_name: str = "gemini-2.5-flash", api_key: Optional[str] = None, **kwargs):
         super().__init__(model_name, api_key, **kwargs)
         if not _HAS_GENAI:
             raise RuntimeError("google-generativeai package not installed")
@@ -634,7 +634,7 @@ class LLMService:
         use_api: bool = True,
         api_key: Optional[str] = None,
         device: str = "cpu",  # Kept for backwards compatibility
-        model_name: str = "gemini-1.5-flash",
+        model_name: str = "gemini-2.5-flash",
         max_output_tokens: int = 2048,
         concurrency: int = 10,
         cache_ttl: int = 600,
