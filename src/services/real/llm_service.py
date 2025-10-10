@@ -36,7 +36,7 @@ class LLMService:
             if not api_key:
                 raise ValueError("Gemini API key is not configured.")
             genai.configure(api_key=api_key)
-            self._model = genai.GenerativeModel("gemini-1.5-flash-latest")
+            self._model = genai.GenerativeModel("gemini-2.5-flash")
             logger.info("Gemini client configured successfully.")
         except Exception as e:
             logger.critical(f"FATAL: Error configuring Gemini client: {e}", exc_info=True)
@@ -137,7 +137,7 @@ class LLMService:
             if not api_key:
                 raise ValueError("Gemini API key is not configured.")
             genai.configure(api_key=api_key)
-            self._model = genai.GenerativeModel("gemini-1.5-flash-latest")
+            self._model = genai.GenerativeModel("gemini-2.5-flash")
             logger.info("Gemini client configured successfully.")
         except Exception as e:
             logger.critical(f"FATAL: Error configuring Gemini client: {e}", exc_info=True)
