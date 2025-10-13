@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import time
 import logging
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from typing import AsyncGenerator, Optional
 
 from celery.signals import worker_process_init, worker_process_shutdown
@@ -14,6 +14,32 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 from src.core.config import settings
+
+# --- Synchronous (Blocking) SQLAlchemy Session for Celery Tasks ---
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+SYNC_DSN = getattr(settings, 'DATABASE_DSN_SYNC', None) or getattr(settings, 'DATABASE_DSN', None)
+sync_engine = create_engine(
+    str(SYNC_DSN),
+    pool_pre_ping=True
+)
+SyncSessionLocal = sessionmaker(
+    autocommit=False,
+    autoflush=False,
+    bind=sync_engine
+)
+@contextmanager
+def get_sync_db_session():
+    """
+    Context manager for synchronous SQLAlchemy session for celery & sync tasks.
+    """
+    db = SyncSessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
 
 log = logging.getLogger(__name__)
 

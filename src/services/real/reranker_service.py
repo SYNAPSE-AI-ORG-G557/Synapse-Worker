@@ -47,7 +47,7 @@ class RerankerService:
     def _run_inference(self, pairs):
         """Helper function to run the actual model inference."""
         # --- The mock check remains the same ---
-        if isinstance(self._model, self.MockReranker):
+        if hasattr(self._model, 'predict') and not hasattr(self._model, 'tokenizer'):
             return self._model.predict(pairs)
 
         # --- FIX: Use the simplified .predict() method from CrossEncoder ---

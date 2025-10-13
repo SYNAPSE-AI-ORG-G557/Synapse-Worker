@@ -16,16 +16,31 @@ class Settings(BaseSettings):
     POSTGRES_SERVER: str  # host or host:port
     POSTGRES_DB: str
     DATABASE_DSN: Optional[str] = None
+    DATABASE_DSN_SYNC: Optional[str] = None  # <-- ADD THIS NEW SETTING
 
     @field_validator("DATABASE_DSN", mode="before")
     @classmethod
     def assemble_db_connection(cls, v, info):
         if isinstance(v, str) and v:
             return v
-        # IMPORTANT: no leading slash here; PostgresDsn.build will assemble "/<db>" correctly.
         return str(
             PostgresDsn.build(
                 scheme="postgresql+asyncpg",
+                username=info.data["POSTGRES_USER"],
+                password=info.data["POSTGRES_PASSWORD"],
+                host=info.data["POSTGRES_SERVER"],
+                path=f"{info.data['POSTGRES_DB']}",
+            )
+        )
+
+    @field_validator("DATABASE_DSN_SYNC", mode="before")
+    @classmethod
+    def assemble_sync_db_connection(cls, v, info):
+        if isinstance(v, str) and v:
+            return v
+        return str(
+            PostgresDsn.build(
+                scheme="postgresql+psycopg2",
                 username=info.data["POSTGRES_USER"],
                 password=info.data["POSTGRES_PASSWORD"],
                 host=info.data["POSTGRES_SERVER"],
@@ -106,10 +121,51 @@ class Settings(BaseSettings):
 
     # ---------------- ML / AI Worker ----------------
     ML_DEVICE: str = "cpu"
+    WORKER_TYPE: str = "cpu"  # cpu, gpu, or mixed
     USE_API_LLM: bool = False
+
+    # Gemini (primary)
     GEMINI_API_KEY: str | None = None
-    GEMINI_MODEL: str = "gemini-1.5-flash-latest"
+    # Default to a fast/stable 2.5 family; override in .env if you want.
+    GEMINI_MODEL: str = "gemini-2.5-flash"
+
     ML_MODEL_PATH: Optional[str] = None
+
+    # ---------------- Local LLM (Ollama) Fallback ----------------
+    # Base URL for your local Ollama daemon
+    OLLAMA_BASE_URL: str = "http://host.docker.internal:11434"
+
+    # Comma-separated preference order. First available non-empty response wins.
+    # Example env override:
+    #   OLLAMA_MODEL_PREFERENCE="phi3:mini,phi3:latest,mistral:latest"
+    OLLAMA_MODEL_PREFERENCE: str = "phi3:mini,phi3:latest,mistral:latest"
+
+    @field_validator("OLLAMA_BASE_URL", mode="before")
+    @classmethod
+    def normalize_ollama_base(cls, v: Optional[str]):
+        # Ensure we have a sane base URL and no trailing slash
+        if not isinstance(v, str) or not v.strip():
+            return "http://localhost:11434"
+        v = v.strip().rstrip("/")
+        if not (v.startswith("http://") or v.startswith("https://")):
+            v = "http://" + v
+        return v
+
+    @field_validator("OLLAMA_MODEL_PREFERENCE", mode="before")
+    @classmethod
+    def normalize_ollama_models(cls, v: Optional[str]):
+        # Normalize CSV (trim, dedupe in-order)
+        default = "phi3:mini,phi3:latest,mistral:latest"
+        if not isinstance(v, str) or not v.strip():
+            return default
+        items = [x.strip() for x in v.split(",") if x.strip()]
+        seen = set()
+        ordered = []
+        for x in items:
+            if x not in seen:
+                seen.add(x)
+                ordered.append(x)
+        return ",".join(ordered) if ordered else default
 
     # ---------------- Pydantic Settings Config ----------------
     model_config = SettingsConfigDict(

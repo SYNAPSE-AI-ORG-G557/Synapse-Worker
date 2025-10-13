@@ -1,8 +1,0 @@
-===== ORIGINAL TEXT =====
-
-
-===== SUMMARY OUTPUT =====
-
-
-===== ANALYSIS =====
-- Compression: Reduced from 0 to 0 words 

@@ -1,11 +1,12 @@
-# requirements-base.txt
+# --- Core Task Queue Stack ---
+celery==5.3.6
+redis==5.0.1
+sqlalchemy-celery-beat==0.8.4
 
-# Core worker dependencies
-celery
-redis
+# --- Core worker deps (keep these as-is) ---
 aiohttp>=3.9.0
 
-# Config & ORM
+# --- Config & ORM ---
 pydantic>=2.0
 pydantic-settings>=2.0
 alembic
@@ -13,11 +14,15 @@ pgvector
 asyncpg
 sqlalchemy[asyncio]
 
-# Vector DB client
+# --- Vector DB client ---
 qdrant-client[grpc,aio]==1.9.0
 
-# Utilities
+# --- Utilities ---
 structlog
 flower
 Jinja2
 nest_asyncio
+psycopg2-binary
+six
+httpx
+typing_extensions

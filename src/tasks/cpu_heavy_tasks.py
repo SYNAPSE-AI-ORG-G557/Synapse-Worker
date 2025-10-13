@@ -10,7 +10,7 @@ from typing import Optional
 from sqlalchemy import select, update
 
 from src.worker import app, ResilientTask
-from src.services.main_service import ml_service_context
+from src.services.cpu_main_service import ml_service_context
 from src.db.models import ConversationSummary, ChatMessage, Conversation
 from src.db.session_manager import get_db_session
 from src.worker import app as celery_app
@@ -24,96 +24,8 @@ log = structlog.get_logger(__name__)
 # ==============================================================================
 #  Async Core Logic Functions
 # ==============================================================================
-async def async_compress_text_task(
-    job_id: str, user_id: str, conversation_id: str, text: str
-) -> None:
-    WORD_COUNT_LIMIT = 400
-    async with ml_service_context() as ml_service:
-        if len(text.split()) > WORD_COUNT_LIMIT:
-            compressed_text = await ml_service.compress_input_text(text)
-        else:
-            compressed_text = text
-
-    celery_app.send_task(
-        "determine_intent_task",
-        kwargs={
-            "job_id": job_id,
-            "user_id": user_id,
-            "conversation_id": conversation_id,
-            "compressed_text": compressed_text,
-            "original_text": text,
-        },
-    )
-
-
-async def async_generate_title_task(
-    conversation_id: str, first_message_content: str
-) -> None:
-    prompt = (
-        "Based on the following user message, create a very short, concise title "
-        "(5 words or less, no quotes). "
-        f'User Message: "{first_message_content}" Title:'
-    )
-    try:
-        async with ml_service_context() as ml_service:
-            response_obj = await ml_service.llm_service.generate_response(
-                prompt=prompt, context_chunks=[]
-            )
-            generated_title = (
-                response_obj.get("text", "New Chat").strip().strip('"').strip()
-                or "New Chat"
-            )
-
-        async with get_db_session() as session:
-            stmt = (
-                update(Conversation)
-                .where(Conversation.uuid == uuid.UUID(conversation_id))
-                .values(title=generated_title)
-            )
-            await session.execute(stmt)
-            # get_db_session will commit, but this is harmless double-safety:
-            await session.commit()
-    except Exception as e:
-        log.error(
-            "Failed to generate conversation title.",
-            conversation_id=conversation_id,
-            error=str(e),
-        )
-
-
-async def async_save_memory_task(
-    job_id: str,
-    user_id: str,
-    conversation_id: str,
-    text_to_store: str,
-    is_part_of_chain: bool = False,
-    remaining_query: Optional[str] = None,
-    custom_confirmation: Optional[str] = None,
-) -> None:
-    async with ml_service_context() as ml_service, get_db_session() as session:
-        embedding = await ml_service.generate_embedding(text_to_store)
-        await ml_service.add_memory(
-            session=session,
-            user_id=str(uuid.UUID(user_id)),
-            conversation_id=str(uuid.UUID(conversation_id)),
-            content=text_to_store,
-            embedding=embedding,
-        )
-
-    if not is_part_of_chain:
-        follow_up = (
-            f"Shall I proceed with: '{remaining_query.strip()}'?"
-            if remaining_query
-            else None
-        )
-        confirmation_message = custom_confirmation or "I've remembered that."
-        await async_finalize_job_task(
-            job_id,
-            user_id,
-            conversation_id,
-            confirmation_message,
-            follow_up_prompt=follow_up,
-        )
+# async_generate_title_task and async_save_memory_task moved to gpu_heavy_tasks.py
+# CPU workers should not handle ML operations
 
 
 async def async_summarize_conversation_task(
@@ -214,14 +126,7 @@ async def async_generate_llm_plan_task(
 # ==============================================================================
 #  Celery Task Definitions (sync wrappers → persistent loop)
 # ==============================================================================
-@app.task(name="compress_text_task", base=ResilientTask)
-def compress_text_task(**kwargs) -> None:
-    _run(async_compress_text_task(**kwargs))
-
-
-@app.task(name="save_memory_task", base=ResilientTask)
-def save_memory_task(**kwargs) -> None:
-    _run(async_save_memory_task(**kwargs))
+# generate_title_task and save_memory_task moved to gpu_heavy_tasks.py
 
 
 @app.task(name="summarize_conversation_task", ignore_result=True, base=ResilientTask)
@@ -232,8 +137,3 @@ def summarize_conversation_task(conversation_id_str: str, user_id_str: str) -> N
 @app.task(name="generate_llm_plan_task", base=ResilientTask)
 def generate_llm_plan_task(**kwargs) -> None:
     _run(async_generate_llm_plan_task(**kwargs))
-
-
-@app.task(name="generate_title_task", base=ResilientTask)
-def generate_title_task(conversation_id: str, first_message_content: str) -> None:
-    _run(async_generate_title_task(conversation_id, first_message_content))

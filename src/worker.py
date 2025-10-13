@@ -28,7 +28,13 @@ from celery.signals import (
 )
 from src.core.config import settings
 from src.core.logging_config import setup_logging
-from src.services.main_service import initialize_ml_service
+# Conditional import based on worker type
+import os
+if os.getenv('ML_DEVICE') == 'cuda':
+    from src.services.main_service import initialize_ml_service
+else:
+    from src.services.cpu_main_service import initialize_ml_service
+from celery.schedules import crontab
 
 # --- Queue and Exchange Definitions ---
 default_exchange = Exchange('default', type='direct')
@@ -41,11 +47,33 @@ task_queues = (
 )
 
 # --- App Definition ---
+# Determine which tasks to include based on worker type
+def get_task_includes():
+    base_tasks = [
+        "src.tasks.automation_workflows",
+        "src.tasks.agentic_tasks", 
+        "src.tasks.user_tasks"
+    ]
+    
+    if settings.WORKER_TYPE == "gpu":
+        # GPU workers only include GPU tasks
+        return base_tasks + ["src.tasks.gpu_heavy_tasks"]
+    elif settings.WORKER_TYPE == "cpu":
+        # CPU workers only include CPU tasks
+        return base_tasks + ["src.tasks.cpu_light_tasks", "src.tasks.cpu_heavy_tasks"]
+    else:
+        # Mixed workers include all tasks (default behavior)
+        return base_tasks + [
+            "src.tasks.cpu_light_tasks",
+            "src.tasks.cpu_heavy_tasks", 
+            "src.tasks.gpu_heavy_tasks"
+        ]
+
 app = Celery(
     "synapse_worker",
     broker=settings.CELERY_BROKER_URL,
     backend=settings.CELERY_RESULT_BACKEND,
-    include=["src.tasks.cpu_light_tasks", "src.tasks.cpu_heavy_tasks", "src.tasks.gpu_heavy_tasks"]
+    include=get_task_includes()
 )
 app.conf.update(
     task_track_started=True,
@@ -63,6 +91,17 @@ app.conf.task_routes = {
     'src.tasks.cpu_light_tasks.*': {'queue': 'cpu_light'},
 }
 
+# ADD THIS BLOCK to configure Celery Beat
+app.conf.beat_scheduler = 'sqlalchemy_celery_beat.schedulers:DatabaseScheduler'
+app.conf.beat_dburi = str(settings.DATABASE_DSN_SYNC) # Use the new sync connection string
+app.conf.beat_schema = "public"
+app.conf.beat_schedule = {
+    'discover-and-dispatch-daily-songs': {
+        'task': 'workflows.discover_and_dispatch_daily_songs',
+        'schedule': crontab(hour=8, minute=0),
+    },
+}
+app.conf.timezone = 'UTC'
 # --- ResilientTask Class ---
 class ResilientTask(app.Task):
     def on_failure(self, exc, task_id, args, kwargs, einfo):
@@ -89,10 +128,16 @@ def setup_celery_logging(**kwargs):
 def on_worker_process_init(**kwargs):
     """
     Called when a prefork worker process starts.
-    It pre-loads ML models. DB connections are handled by session_manager.
+    It pre-loads ML models only for GPU workers. DB connections are handled by session_manager.
     """
     print("--- [WORKER_INIT] Celery Worker Process Starting ---")
-    initialize_ml_service()
+    
+    # Only initialize ML services for GPU workers
+    if settings.ML_DEVICE == "cuda":
+        print("--- [WORKER_INIT] GPU Worker detected, initializing ML services ---")
+        initialize_ml_service()
+    else:
+        print("--- [WORKER_INIT] CPU Worker detected, skipping ML service initialization ---")
 
 # --- Context Management Signals ---
 @task_prerun.connect

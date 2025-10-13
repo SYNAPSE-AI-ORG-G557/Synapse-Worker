@@ -8,3 +8,6 @@ Pillow
 python-magic
 PyMuPDF
 python-docx
+six
+python-dateutil
+async-timeout

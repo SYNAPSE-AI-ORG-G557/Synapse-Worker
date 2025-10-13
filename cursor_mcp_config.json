@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "synapse": {
+      "command": "docker",
+      "args": [
+        "run",
+        "--rm",
+        "-i",
+        "synapse-mcp-gateway",
+        "python",
+        "src/mcp_gateway/test_mcp_gateway.py"
+      ]
+    }
+  }
+}

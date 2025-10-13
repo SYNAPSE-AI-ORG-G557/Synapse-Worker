@@ -70,7 +70,11 @@ class PromptBuilderService:
         if recent_history:
             context_parts.append("--- Start of Recent Messages ---")
             for msg in recent_history:
-                context_parts.append(f"{msg.get('role', 'Unknown').capitalize()}: {msg.get('content', '')}")
+                role = msg.get('role', 'Unknown')
+                content = msg.get('content', '')
+                # Debug logging to see what's in the conversation history
+                print(f"DEBUG: Conversation history message - Role: {role}, Content: {content[:50]}...")
+                context_parts.append(f"{role.capitalize()}: {content}")
             context_parts.append("--- End of Recent Messages ---")
         
         if not context_parts:
@@ -138,3 +142,10 @@ class PromptBuilderService:
         }
         
         return template.render(prompt_data)
+    
+    async def build_simple_greeting_prompt(self) -> str:
+        """
+        Builds a simple greeting prompt for basic greetings like "hi", "hello", etc.
+        """
+        template = self._jinja_env.get_template("simple_greeting.jinja2")
+        return template.render()

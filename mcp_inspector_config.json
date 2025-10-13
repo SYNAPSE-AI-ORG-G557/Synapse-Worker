@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "synapse-gateway": {
+      "command": "python",
+      "args": [
+        "src/mcp_gateway/test_mcp_gateway.py"
+      ],
+      "cwd": "C:\\Users\\gvkss\\Synapse-Worker"
+    }
+  }
+}

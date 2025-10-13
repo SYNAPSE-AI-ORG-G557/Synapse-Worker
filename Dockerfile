@@ -1,45 +1,105 @@
-# --- Stage 1: Builder ---
-FROM python:3.11-slim-bookworm AS builder
+# Single, optimized Dockerfile for Synapse Workers
+# This file replaces ALL other Dockerfiles - no more confusion!
+ARG PYTHON_VERSION=3.11-slim-bookworm
 
-# Set environment variables
-ENV PYTHONDONTWRITEBYTECODE=1
-ENV PYTHONUNBUFFERED=1
+# ====================================================================
+# STAGE 1: CPU Worker
+# ====================================================================
+FROM python:${PYTHON_VERSION} AS worker-cpu
 
-# Install build dependencies
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+# Install system dependencies (this layer rarely changes)
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends build-essential libpq-dev && \
-    rm -rf /var/lib/apt/lists/*
+    apt-get install -y --no-install-recommends \
+    build-essential \
+    libpq-dev \
+    tesseract-ocr \
+    libtesseract-dev \
+    libmagic1 \
+    git \
+    curl \
+    ffmpeg \
+    libsndfile1 \
+    && rm -rf /var/lib/apt/lists/*
 
-# Set working directory
 WORKDIR /app
 
-# Copy and install dependencies
-COPY requirements.txt .
-RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r requirements.txt
+# Copy requirements first (this layer only changes when requirements change)
+COPY requirements-optimized.txt .
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --no-cache-dir --timeout=1000 -r requirements-optimized.txt
 
+# Install PyTorch CPU (this layer only changes when PyTorch version changes)
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --no-cache-dir --timeout=1000 torch torchvision --index-url https://download.pytorch.org/whl/cpu
 
-# --- Stage 2: Final ---
-FROM python:3.11-slim-bookworm
+# Copy and run NLTK download script (this layer only changes when NLTK data changes)
+COPY download_nltk.py .
+RUN python download_nltk.py || echo "NLTK download failed, continuing..."
 
-# Set working directory
-WORKDIR /code
-
-# Create non-root user
-RUN useradd --create-home appuser
-RUN chown -R appuser:appuser /code
-
-# Copy installed packages from builder
-COPY --from=builder /usr/local/lib/python3.11 /usr/local/lib/python3.11
-COPY --from=builder /usr/local/bin /usr/local/bin
-COPY --from=builder /usr/local/include /usr/local/include
-COPY --from=builder /usr/local/share /usr/local/share
-
-# Copy application source
-COPY ./src /code/src
-
-# Switch to non-root user
+# Create user (this layer rarely changes)
+RUN useradd --create-home appuser && chown -R appuser:appuser /app
 USER appuser
 
-# Default command: Celery worker
-CMD ["celery", "-A", "src.worker:app", "worker", "--loglevel=INFO"]
+ENV PYTHONPATH=/app NLTK_DATA=/app/nltk_data
+
+# NOTE: We DON'T copy source code here because it's mounted as a volume
+# This means Docker will only rebuild when requirements change, not when code changes
+
+CMD ["celery", "-A", "src.worker:app", "worker", "-Q", "cpu_light,cpu_heavy", "--loglevel=INFO", "-c", "1"]
+
+# ====================================================================
+# STAGE 2: GPU Worker
+# ====================================================================
+FROM python:3.11-slim-bookworm AS worker-gpu
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+# Install system dependencies (this layer rarely changes)
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+    build-essential \
+    libpq-dev \
+    libtesseract-dev \
+    libmagic1 \
+    git \
+    curl \
+    ffmpeg \
+    libsndfile1 \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Install PyTorch GPU first (this layer only changes when PyTorch version changes)
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --no-cache-dir --timeout=1000 torch torchvision --index-url https://download.pytorch.org/whl/cu121
+
+# Copy requirements (this layer only changes when requirements change)
+COPY requirements-optimized.txt .
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --no-cache-dir --timeout=1000 -r requirements-optimized.txt
+
+# Install GPU-specific requirements (this layer only changes when GPU requirements change)
+COPY requirements-gpu-optimized.txt .
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --no-cache-dir --timeout=1000 -r requirements-gpu-optimized.txt
+
+# Copy and run NLTK download script (this layer only changes when NLTK data changes)
+COPY download_nltk.py .
+RUN python download_nltk.py || echo "NLTK download failed, continuing..."
+
+# Create user (this layer rarely changes)
+RUN useradd --create-home appuser && chown -R appuser:appuser /app
+USER appuser
+
+ENV PYTHONPATH=/app NLTK_DATA=/app/nltk_data
+
+# NOTE: We DON'T copy source code here because it's mounted as a volume
+# This means Docker will only rebuild when requirements change, not when code changes
+
+CMD ["celery", "-A", "src.worker:app", "worker", "-Q", "gpu", "--loglevel=INFO", "--pool=solo", "-n", "gpu-worker@%h"]

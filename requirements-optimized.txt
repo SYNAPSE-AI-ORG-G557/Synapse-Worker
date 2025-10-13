@@ -1,0 +1,45 @@
+# Optimized requirements for Synapse Worker
+# Core dependencies only - no duplicates
+
+# Task Queue
+celery==5.3.6
+redis==5.0.1
+sqlalchemy-celery-beat==0.8.4
+
+# HTTP & Async
+aiohttp>=3.9.0
+httpx
+
+# Database
+sqlalchemy[asyncio]
+alembic
+pgvector
+asyncpg
+psycopg2-binary
+
+# Vector DB
+qdrant-client==1.9.0
+
+# ML Core (lightweight - no heavy packages)
+numpy
+scikit-learn
+
+# NLP (lightweight)
+nltk
+pytextrank
+
+# Google AI
+google-generativeai
+
+# Basic image processing (lightweight)
+Pillow
+
+# Utilities
+pydantic>=2.0
+pydantic-settings>=2.0
+structlog
+flower
+Jinja2
+nest_asyncio
+typing_extensions
+six

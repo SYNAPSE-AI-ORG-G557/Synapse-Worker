@@ -1,0 +1,36 @@
+{
+  "mcpServers": {
+    "synapse": {
+      "command": "docker",
+      "args": [
+        "run",
+        "--rm",
+        "-i",
+        "--network", "synapse-infra_default",
+        "synapse-mcp-gateway",
+        "python",
+        "src/mcp_gateway/official_mcp_gateway.py"
+      ],
+      "env": {
+        "WEATHER_URL": "http://weather_server:8006",
+        "REMINDER_URL": "http://reminder_server:8003",
+        "WEBSEARCH_URL": "http://web_search_server:8001",
+        "BROWSER_URL": "http://browser_server:8005",
+        "ADVANCED_BROWSER_URL": "http://advanced_browser_server:8011",
+        "FILE_ACCESS_URL": "http://file_access_server:8002",
+        "GMAIL_URL": "http://gmail_server:8008",
+        "CALENDAR_URL": "http://google_calendar_server:8007",
+        "SHELL_URL": "http://shell_server:8004",
+        "AUTOMATION_URL": "http://automation_server:8009"
+      }
+    }
+  }
+}
+
+
+
+
+
+
+
+

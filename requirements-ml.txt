@@ -19,5 +19,4 @@ optimum[onnxruntime, sentence-transformers]
 opencv-python-headless
 pytesseract
 easyocr
-torch
 Pillow

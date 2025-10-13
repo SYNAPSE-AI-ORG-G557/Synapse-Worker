@@ -1,0 +1,28 @@
+# GPU-specific requirements (only what's needed)
+# These are installed on top of the base requirements
+
+# Heavy ML Dependencies (GPU only)
+sentence-transformers
+transformers
+
+# OCR Dependencies (GPU only)
+opencv-python-headless
+pytesseract
+easyocr
+
+# Audio processing
+soundfile
+ffmpeg-python
+
+# Document processing
+PyMuPDF
+python-docx
+python-magic
+
+# NLP (required for NLTK downloader)
+nltk
+
+# Utilities
+python-dateutil
+async-timeout
+

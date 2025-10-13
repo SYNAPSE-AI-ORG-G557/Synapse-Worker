@@ -1,7 +1,0 @@
-===== ORIGINAL TEXT =====
-Artificial intelligence is transforming industries worldwide. Machine learning algorithms enable computers to learn from data without explicit programming. This technology powers everything from recommendation systems to medical diagnostics.
-
-===== SUMMARY OUTPUT =====
-Artificial intelligence is transforming industries worldwide. Machine learning algorithms enable computers to learn from data without explicit programming. This technology powers everything from recommendation systems to medical diagnostics.
-
-- Extractive Check: N/A

@@ -13,21 +13,104 @@ from src.services.real.db_service import RealDatabaseService
 from src.db.session_manager import get_db_session
 from src.core.redis_client import get_redis_context
 from src.worker import app as celery_app
-from src.tasks.cpu_light_tasks import (
-    async_finalize_job_task,
-    _detect_conflicts,
-    _decompose_query,
-    _verify_retrievable_context,
-)
-from src.tasks.loop import run as _run  # ✅ persistent loop runner
+# Removed imports from cpu_light_tasks to avoid circular dependency
+# Will use send_task instead of direct function calls
+from src.tasks.loop import run as _run
 import structlog
 
 log = structlog.get_logger(__name__)
 
+# ============================================================================== #
+#  Helper Functions
+# ============================================================================== #
+async def _verify_retrievable_context(query: str, user_id: str) -> List[str]:
+    """Verify if context can be retrieved using ML services (GPU only)"""
+    async with ml_service_context() as ml_service, get_db_session() as session:
+        query_vector = await ml_service.generate_embedding(query)
+        retrieved_memories = await ml_service.query_memories(
+            session=session,
+            user_id=user_id,
+            query_embedding=query_vector,
+            query_text=query,
+            top_k=3,
+        )
+        return [mem.content for mem in retrieved_memories if mem] if retrieved_memories else []
 
-# ==============================================================================
+# ============================================================================== #
 #  Async Core Logic Functions
-# ==============================================================================
+# ============================================================================== #
+async def async_generate_title_task(
+    conversation_id: str, first_message_content: str
+) -> None:
+    """Generate conversation title using LLM (GPU only)"""
+    from sqlalchemy import update
+    from src.db.models import Conversation
+    
+    prompt = (
+        "Based on the following user message, create a very short, concise title "
+        "(5 words or less, no quotes). "
+        f'User Message: "{first_message_content}" Title:'
+    )
+    try:
+        async with ml_service_context() as ml_service:
+            response_obj = await ml_service.llm_service.generate_response(
+                prompt=prompt, context_chunks=[]
+            )
+            generated_title = (
+                response_obj.get("text", "New Chat").strip().strip('"').strip()
+                or "New Chat"
+            )
+
+        async with get_db_session() as session:
+            stmt = (
+                update(Conversation)
+                .where(Conversation.uuid == uuid.UUID(conversation_id))
+                .values(title=generated_title)
+            )
+            await session.execute(stmt)
+            await session.commit()
+    except Exception as e:
+        log.error(
+            "Failed to generate conversation title.",
+            conversation_id=conversation_id,
+            error=str(e),
+        )
+
+async def async_save_memory_task(
+    job_id: str,
+    user_id: str,
+    conversation_id: str,
+    text_to_store: str,
+    is_part_of_chain: bool = False,
+    remaining_query: Optional[str] = None,
+    custom_confirmation: Optional[str] = None,
+) -> None:
+    """Save memory with embedding (GPU only)"""
+    async with ml_service_context() as ml_service, get_db_session() as session:
+        embedding = await ml_service.generate_embedding(text_to_store)
+        await ml_service.add_memory(
+            session=session,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            content=text_to_store,
+            embedding=embedding,
+        )
+    
+    # Send confirmation response to user
+    from src.tasks.cpu_light_tasks import async_finalize_job_task
+    
+    if custom_confirmation:
+        confirmation_message = custom_confirmation
+    else:
+        confirmation_message = "Got it! I've remembered that for you. 🧠"
+    
+    await async_finalize_job_task(
+        job_id_str=job_id,
+        user_id_str=user_id,
+        conversation_id_str=conversation_id,
+        final_response=confirmation_message,
+    )
+
 async def async_perform_ocr_task(
     job_id: str, user_id: str, conversation_id: str, image_data: str
 ) -> None:
@@ -43,7 +126,6 @@ async def async_perform_ocr_task(
             "text": extracted_text,
         },
     )
-
 
 async def async_perform_stt_task(
     job_id: str, user_id: str, conversation_id: str, audio_data: str
@@ -61,7 +143,6 @@ async def async_perform_stt_task(
         },
     )
 
-
 async def async_find_memory_task(
     job_id: str,
     user_id: str,
@@ -77,17 +158,14 @@ async def async_find_memory_task(
         query_vector = await ml_service.generate_embedding(user_query)
         retrieved_memories = await ml_service.query_memories(
             session=session,
-            user_id=str(uuid.UUID(user_id)),
+            user_id=user_id,
             query_embedding=query_vector,
-            query_text=user_query,
+            query_text=user_query, # This is correct for async
             top_k=3,
         )
         retrieved_context = (
-            [memory.content for memory in retrieved_memories if memory]
-            if retrieved_memories
-            else []
+            [memory.content for memory in retrieved_memories if memory] if retrieved_memories else []
         )
-
     log.info(
         f"Found {len(retrieved_context)} memories. Chaining to synthesis.", job_id=job_id
     )
@@ -103,10 +181,9 @@ async def async_find_memory_task(
             "was_info_stored": was_info_stored,
             "is_clarification_request": False,
             "conflicting_data": None,
-            "remaining_query": remaining_query,
         },
+        queue="gpu"
     )
-
 
 # ------------------------------------------------------------------------------
 # Guarded rules for simple store/retrieve intent bucketing
@@ -191,180 +268,6 @@ GUARDED_PATTERNS_RETRIEVE = [
 
 
 # ------------------------------------------------------------------------------
-# Decomposition + Execution (with guarded rules)
-# ------------------------------------------------------------------------------
-async def async_execute_decomposition_plan_task(
-    job_id: str, user_id: str, conversation_id: str, user_query: str
-) -> None:
-    log.info("Fast Path: Decomposing and executing simple plan.", job_id=job_id)
-    sub_queries = _decompose_query(user_query)
-
-    async with ml_service_context() as ml_service:
-        execution_plan: List[Dict[str, Any]] = []
-        for part in sub_queries:
-            intent = None
-            entities = None
-            part_lower = part.lower()
-
-            # Priority 1: explicit preference updates via keywords
-            if any(
-                keyword in part_lower
-                for keyword in ["set your name", "call you", "you are jarvis"]
-            ):
-                intent = "update_user_preference"
-                match = re.search(r"(?:is|as|to)\s+([A-Z][a-z]+)", part, re.IGNORECASE)
-                if match:
-                    entities = {"key": "assistant_persona", "value": match.group(1)}
-                log.info(
-                    "Keyword override triggered. Forced intent.",
-                    intent=intent,
-                    entities=entities,
-                )
-
-            # Priority 2: Guarded rules (store / retrieve)
-            if not intent:
-                if any(k in part_lower for k in GUARDED_STORE_KEYWORDS) or any(
-                    re.search(p, part_lower) for p in GUARDED_PATTERNS_STORE
-                ):
-                    intent = "store_info"
-                    log.info("Guarded rule triggered.", intent=intent, query_part=part)
-                elif any(
-                    k in part_lower for k in GUARDED_RETRIEVE_KEYWORDS
-                ) or any(re.search(p, part_lower) for p in GUARDED_PATTERNS_RETRIEVE):
-                    intent = "retrieve_info"
-                    log.info("Guarded rule triggered.", intent=intent, query_part=part)
-
-            # Priority 3: Fallback to NLU
-            if not intent:
-                nlu_result = await ml_service.determine_intent_and_entities(part)
-                intent = nlu_result.get("labels", ["unknown"])[0]
-                entities = nlu_result.get("entities")
-
-                if intent == "ai_meta_info":
-                    log.info(
-                        "Handling generic 'ai_meta_info' intent with rule-based logic.",
-                        query_part=part,
-                    )
-                    if any(k in part_lower for k in GUARDED_STORE_KEYWORDS):
-                        intent = "store_info"
-                    elif any(k in part_lower for k in GUARDED_RETRIEVE_KEYWORDS):
-                        intent = "retrieve_info"
-                    else:
-                        intent = "retrieve_info"
-                    log.info("Overrode 'ai_meta_info' intent.", new_intent=intent)
-
-            execution_plan.append(
-                {"query_part": part, "intent": intent, "entities": entities}
-            )
-
-    # Preference updates
-    preference_updates = [
-        step["entities"]
-        for step in execution_plan
-        if step["intent"] == "update_user_preference" and step.get("entities")
-    ]
-    if preference_updates:
-        async with get_db_session() as session:
-            db_service = RealDatabaseService(session)
-            user_uuid = uuid.UUID(user_id)
-            all_prefs_to_update: Dict[str, Any] = {}
-            for prefs in preference_updates:
-                key = prefs.get("key")
-                value = prefs.get("value")
-                if key and value:
-                    all_prefs_to_update[key] = value
-
-            if all_prefs_to_update:
-                await db_service.update_user_settings(user_uuid, all_prefs_to_update)
-
-        celery_app.send_task(
-            "synthesize_info_task",
-            kwargs={
-                "job_id": job_id,
-                "user_id": user_id,
-                "conversation_id": conversation_id,
-                "user_query": user_query,
-                "detected_intents": ["update_user_preference"],
-                "context": [],
-                "was_info_stored": True,
-                "conflicting_data": None,
-            },
-        )
-        return
-
-    # Retrieval + storage path
-    retrieval_queries = [
-        s["query_part"] for s in execution_plan if s["intent"] == "retrieve_info"
-    ]
-    storage_texts = [
-        s["query_part"] for s in execution_plan if s["intent"] == "store_info"
-    ]
-    rag_context: List[str] = []
-    was_info_stored = False
-
-    if not retrieval_queries and not storage_texts:
-        log.info(
-            "Classifier returned non-retrieval intent. Verifying memory.", job_id=job_id
-        )
-        retrieved_context_on_fallback = await _verify_retrievable_context(
-            user_query, user_id
-        )
-        if retrieved_context_on_fallback:
-            log.info(
-                "Memory verification successful! Overriding to 'retrieve_info'.",
-                job_id=job_id,
-            )
-            rag_context = retrieved_context_on_fallback
-            execution_plan[0]["intent"] = "retrieve_info"
-            retrieval_queries.append(user_query)
-
-    async with ml_service_context() as ml_service, get_db_session() as session:
-        if storage_texts:
-            was_info_stored = True
-            for text in storage_texts:
-                embedding = await ml_service.generate_embedding(text)
-                await ml_service.add_memory(
-                    session=session,
-                    user_id=user_id,
-                    conversation_id=conversation_id,
-                    content=text,
-                    embedding=embedding,
-                )
-
-        if retrieval_queries:
-            combined_query = "\n".join(retrieval_queries)
-            query_vector = await ml_service.generate_embedding(combined_query)
-            retrieved_memories = await ml_service.query_memories(
-                session=session,
-                user_id=user_id,
-                query_embedding=query_vector,
-                query_text=combined_query,
-                top_k=5,
-            )
-            rag_context.extend(
-                [mem.content for mem in retrieved_memories if mem]
-                if retrieved_memories
-                else []
-            )
-
-    conflict_summary = _detect_conflicts(user_query, rag_context)
-
-    celery_app.send_task(
-        "synthesize_info_task",
-        kwargs={
-            "job_id": job_id,
-            "user_id": user_id,
-            "conversation_id": conversation_id,
-            "user_query": user_query,
-            "detected_intents": [s["intent"] for s in execution_plan],
-            "context": rag_context,
-            "was_info_stored": was_info_stored,
-            "conflicting_data": conflict_summary,
-        },
-    )
-
-
-# ------------------------------------------------------------------------------
 # LLM-based execution plan
 # ------------------------------------------------------------------------------
 async def async_execute_llm_plan_task(
@@ -444,6 +347,7 @@ async def async_execute_llm_plan_task(
                         "context": final_rag_context,
                         "was_info_stored": was_info_stored,
                     },
+                    queue="gpu"
                 )
                 return
 
@@ -472,12 +376,17 @@ async def async_synthesize_info_task(
             "Which is correct?"
         )
         initial_message = "I found a conflict in my memory and need your help."
-        await async_finalize_job_task(
-            job_id,
-            user_id,
-            conversation_id,
-            initial_message,
-            follow_up_prompt=clarification_prompt,
+        # Use send_task to avoid circular import
+        celery_app.send_task(
+            "finalize_job_task",
+            kwargs={
+                "job_id_str": job_id,
+                "user_id_str": user_id,
+                "conversation_id_str": conversation_id,
+                "final_response": initial_message,
+                "follow_up_prompt": clarification_prompt,
+            },
+            queue="cpu_light"
         )
         return
 
@@ -566,13 +475,17 @@ async def async_synthesize_info_task(
             follow_up = response_str
             response_str = "I need a bit more information to proceed."
 
-        # Step 4: finalize job
-        await async_finalize_job_task(
-            job_id,
-            user_id,
-            conversation_id,
-            response_str,
-            follow_up_prompt=follow_up,
+        # Step 4: finalize job using send_task to avoid circular import
+        celery_app.send_task(
+            "finalize_job_task",
+            kwargs={
+                "job_id_str": job_id,
+                "user_id_str": user_id,
+                "conversation_id_str": conversation_id,
+                "final_response": response_str,
+                "follow_up_prompt": follow_up,
+            },
+            queue="cpu_light"
         )
 
 
@@ -583,27 +496,28 @@ async def async_synthesize_info_task(
 def synthesize_info_task(**kwargs) -> None:
     _run(async_synthesize_info_task(**kwargs))
 
-
 @app.task(name="perform_ocr_task", base=ResilientTask, queue="gpu")
 def perform_ocr_task(**kwargs) -> None:
     _run(async_perform_ocr_task(**kwargs))
-
 
 @app.task(name="perform_stt_task", base=ResilientTask, queue="gpu")
 def perform_stt_task(**kwargs) -> None:
     _run(async_perform_stt_task(**kwargs))
 
-
 @app.task(name="find_memory_task", base=ResilientTask, queue="gpu")
 def find_memory_task(**kwargs) -> None:
     _run(async_find_memory_task(**kwargs))
 
-
-@app.task(name="execute_decomposition_plan_task", base=ResilientTask, queue="gpu")
-def execute_decomposition_plan_task(**kwargs) -> None:
-    _run(async_execute_decomposition_plan_task(**kwargs))
-
-
 @app.task(name="execute_llm_plan_task", base=ResilientTask, queue="gpu")
 def execute_llm_plan_task(**kwargs) -> None:
     _run(async_execute_llm_plan_task(**kwargs))
+
+@app.task(name="generate_title_task", base=ResilientTask, queue="gpu")
+def generate_title_task(**kwargs) -> None:
+    _run(async_generate_title_task(**kwargs))
+
+@app.task(name="save_memory_task", base=ResilientTask, queue="gpu")
+def save_memory_task(**kwargs) -> None:
+    _run(async_save_memory_task(**kwargs))
+
+# The sync memory retrieval path has been DELETED.
