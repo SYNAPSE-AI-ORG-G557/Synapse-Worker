@@ -1,0 +1,27 @@
+# Minimal requirements for Jarvis Automation Server
+# Only what's actually needed - no GPU, no ML, no heavy dependencies
+
+# Web Framework
+fastapi
+uvicorn[standard]
+
+# HTTP Client
+httpx
+
+# Data Validation
+pydantic
+
+# Logging
+structlog
+
+# Scheduling (for jarvis_scheduler)
+apscheduler
+
+# Date/Time Parsing
+dateparser
+
+# CORS (built into FastAPI)
+# No additional CORS dependencies needed
+
+# Environment (if needed)
+python-dotenv

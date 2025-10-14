@@ -90,9 +90,10 @@ async def async_web_search_task(
     try:
         # Call the web search server from Tooling Engine
         tool_server_url = "http://web_search_server:8001/execute/search_web"
-        response = httpx.post(tool_server_url, json={"query": search_query}, timeout=30)
-        response.raise_for_status()
-        search_results = response.json().get('results', 'No results found.')
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.post(tool_server_url, json={"query": search_query})
+            response.raise_for_status()
+            search_results = response.json().get('results', 'No results found.')
         
         log.info("Web search completed", job_id=job_id, results_count=len(search_results) if isinstance(search_results, list) else 1)
         
@@ -194,9 +195,10 @@ async def async_reminder_task(
             "user_id": user_id,
             "conversation_id": conversation_id
         }
-        response = httpx.post(tool_server_url, json=payload, timeout=30)
-        response.raise_for_status()
-        result = response.json()
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.post(tool_server_url, json=payload)
+            response.raise_for_status()
+            result = response.json()
         
         log.info("Reminder set successfully", job_id=job_id, result=result)
         
@@ -227,32 +229,20 @@ async def async_calendar_task(
         # Create auth token
         user_auth_token = create_internal_service_token(user_id)
         
-        # Try MCP Gateway first, fallback to direct tool server call
-        log.info("Attempting calendar event creation with raw query", calendar_request=calendar_request, job_id=job_id)
+        # OPTIMIZATION: Direct tool server call - bypass Tooling Engine router entirely
+        # This eliminates the dual routing confusion: Worker Router → Tool Server (instead of Worker Router → Tooling Router → Tool Server)
+        log.info("Attempting calendar event creation with raw query (OPTIMIZED - direct routing)", calendar_request=calendar_request, job_id=job_id)
         
-        # Try MCP Gateway first
-        try:
-            mcp_gateway_url = "http://synapse-mcp-gateway:8000/tools/create_event/call"
-            payload = {
-                "user_auth_token": user_auth_token,
-                "calendar_request": calendar_request  # Send raw query instead of structured data
-            }
-            response = httpx.post(mcp_gateway_url, json=payload, timeout=30)
+        tool_server_url = "http://google_calendar_server:8007/execute/create_event_from_request"
+        payload = {
+            "user_auth_token": user_auth_token,
+            "calendar_request": calendar_request  # Send raw query instead of structured data
+        }
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.post(tool_server_url, json=payload)
             response.raise_for_status()
             result = response.json()
-            log.info("Calendar event created via MCP Gateway", result=result, job_id=job_id)
-        except Exception as e:
-            log.warning("MCP Gateway failed, trying direct tool server", error=str(e), job_id=job_id)
-            # Fallback to direct tool server call
-            tool_server_url = "http://google_calendar_server:8007/execute/create_event_from_request"
-            payload = {
-                "user_auth_token": user_auth_token,
-                "calendar_request": calendar_request  # Send raw query instead of structured data
-            }
-            response = httpx.post(tool_server_url, json=payload, timeout=30)
-            response.raise_for_status()
-            result = response.json()
-            log.info("Calendar event created via direct tool server", result=result, job_id=job_id)
+        log.info("Calendar event created via direct tool server (OPTIMIZED)", result=result, job_id=job_id)
         
         log.info("Calendar event creation result", result=result, job_id=job_id)
         
@@ -347,27 +337,31 @@ You are a file operation parser. Extract the filename and content from the user'
 
 User request: "{file_operation}"
 
-CRITICAL: Return ONLY a JSON object. Do not include any other text, explanations, or content.
+CRITICAL: Return ONLY a valid JSON object. No comments, no explanations, no extra text.
 
 Return this exact JSON structure:
 {{
-    "operation": "create" or "read" or "write",
-    "filename": "filename.ext" (only if create/write),
-    "content": "content text" (only if create/write)
+    "operation": "create" or "read" or "delete" or "list",
+    "filename": "filename.ext",
+    "content": "content text"
 }}
 
 Rules:
 - For "create" operations: extract both filename and content
-- For "read" operations: extract only filename, set operation to "read"
-- Filename must include extension (e.g., .txt, .md, .json)
-- Content should be the exact text to write
-- If you cannot extract both filename and content for create/write, set operation to "error"
+- For "read" operations: extract filename, set content to ""
+- For "delete" operations: extract filename, set content to ""
+- For "list" operations: set filename to "", set content to ""
+- Filename must include extension (e.g., .txt, .md, .json, .py) except for list operations
+- Content should be the exact text to write (empty for read/delete/list)
+- If deleting multiple files, use "delete" operation with filename as pattern
 - Return ONLY the JSON object, nothing else
 
 Examples:
 "Create a file called notes.txt with the content 'My daily notes'" -> {{"operation": "create", "filename": "notes.txt", "content": "My daily notes"}}
-"read notes.txt" -> {{"operation": "read", "filename": "notes.txt"}}
-"write hello.txt with content hello world" -> {{"operation": "create", "filename": "hello.txt", "content": "hello world"}}
+"read notes.txt" -> {{"operation": "read", "filename": "notes.txt", "content": ""}}
+"delete all reminder files" -> {{"operation": "delete", "filename": "*reminder*", "content": ""}}
+"list all files in my directory" -> {{"operation": "list", "filename": "", "content": ""}}
+"show my files" -> {{"operation": "list", "filename": "", "content": ""}}
 
 JSON:"""
         
@@ -378,13 +372,21 @@ JSON:"""
         # Parse the JSON response
         try:
             import json
+            import re
+            
+            # Clean the response text - remove comments and extra whitespace
+            cleaned_text = response_text.strip()
+            
+            # Remove JSON comments (// style)
+            cleaned_text = re.sub(r'//.*$', '', cleaned_text, flags=re.MULTILINE)
+            
             # Extract JSON from response (handle code fences or extra text)
-            json_start = response_text.find('{')
+            json_start = cleaned_text.find('{')
             if json_start >= 0:
                 # Find the matching closing brace
                 brace_count = 0
                 json_end = json_start
-                for i, char in enumerate(response_text[json_start:], json_start):
+                for i, char in enumerate(cleaned_text[json_start:], json_start):
                     if char == '{':
                         brace_count += 1
                     elif char == '}':
@@ -394,7 +396,10 @@ JSON:"""
                             break
         
                 if brace_count == 0:  # Found matching braces
-                    json_text = response_text[json_start:json_end]
+                    json_text = cleaned_text[json_start:json_end]
+                    # Clean up any remaining issues
+                    json_text = re.sub(r',\s*}', '}', json_text)  # Remove trailing commas
+                    json_text = re.sub(r',\s*]', ']', json_text)  # Remove trailing commas in arrays
                     parsed_data = json.loads(json_text)
                 else:
                     raise ValueError("No matching closing brace found in JSON")
@@ -408,34 +413,27 @@ JSON:"""
             )
             return
         
-        operation = parsed_data.get("operation", "").lower()
+        operation = parsed_data.get("operation", "")
+        if operation is None:
+            operation = ""
+        operation = operation.lower()
         filename = parsed_data.get("filename", "")
         content = parsed_data.get("content", "")
         
         log.info("Parsed file operation", operation=operation, filename=filename, content_preview=content[:50], job_id=job_id)
         
         if operation == "create" and filename and content:
-            # Try MCP Gateway first, fallback to direct tool server call
+            # OPTIMIZATION: Direct tool server call - bypass Tooling Engine router entirely
+            # This eliminates the dual routing confusion: Worker Router → Tool Server (instead of Worker Router → Tooling Router → Tool Server)
             try:
-                log.info("Attempting file creation", filename=filename, content_preview=content[:50], job_id=job_id)
+                log.info("Attempting file creation (OPTIMIZED - direct routing)", filename=filename, content_preview=content[:50], job_id=job_id)
                 
-                # Try MCP Gateway first
-                try:
-                    mcp_gateway_url = "http://synapse-mcp-gateway:8000/tools/create_file/call"
-                    payload = {"filename": filename, "content": content}
-                    response = httpx.post(mcp_gateway_url, json=payload, timeout=30)
-                    response.raise_for_status()
-                    result = response.json()
-                    log.info("File created via MCP Gateway", result=result, job_id=job_id)
-                except Exception as e:
-                    log.warning("MCP Gateway failed, trying direct tool server", error=str(e), job_id=job_id)
-                    # Fallback to direct tool server call
-                    tool_server_url = "http://file_access_server:8002/execute/create_file"
-                    payload = {"filename": filename, "content": content}
-                    response = httpx.post(tool_server_url, json=payload, timeout=30)
-                    response.raise_for_status()
-                    result = response.json()
-                    log.info("File created via direct tool server", result=result, job_id=job_id)
+                tool_server_url = "http://file_access_server:8002/execute/create_file"
+                payload = {"filename": filename, "content": content}
+                response = httpx.post(tool_server_url, json=payload, timeout=30)
+                response.raise_for_status()
+                result = response.json()
+                log.info("File created via direct tool server (OPTIMIZED)", result=result, job_id=job_id)
                 
                 log.info("File creation result", result=result, job_id=job_id)
                 
@@ -482,6 +480,109 @@ JSON:"""
                     f"I couldn't read the file: {str(e)}"
                 )
         
+        elif operation == "delete" and filename:
+            # Delete operation
+            try:
+                log.info("Attempting file deletion", filename=filename, job_id=job_id)
+                
+                # Handle wildcard patterns for multiple file deletion
+                if "*" in filename:
+                    # List files first to find matches
+                    list_url = "http://file_access_server:8002/list_files"
+                    list_response = httpx.get(list_url, timeout=30)
+                    list_response.raise_for_status()
+                    files_result = list_response.json()
+                    
+                    if "files" in files_result:
+                        import fnmatch
+                        pattern = filename.replace("*", "*")  # Ensure proper wildcard
+                        # Extract filenames from the file objects
+                        file_names = [f["name"] if isinstance(f, dict) else f for f in files_result["files"]]
+                        matching_files = [f for f in file_names if fnmatch.fnmatch(f, pattern)]
+                        
+                        if matching_files:
+                            deleted_count = 0
+                            for file_to_delete in matching_files:
+                                try:
+                                    delete_url = "http://file_access_server:8002/execute/delete_file"
+                                    delete_payload = {"path": file_to_delete}
+                                    delete_response = httpx.post(delete_url, json=delete_payload, timeout=30)
+                                    delete_response.raise_for_status()
+                                    deleted_count += 1
+                                except Exception as e:
+                                    log.warning(f"Failed to delete {file_to_delete}", error=str(e), job_id=job_id)
+                            
+                            success_message = f"🗑️ Deleted {deleted_count} file(s) matching pattern '{filename}'"
+                        else:
+                            success_message = f"📁 No files found matching pattern '{filename}'"
+                    else:
+                        success_message = f"❌ Error listing files: {files_result.get('error', 'Unknown error')}"
+                else:
+                    # Single file deletion
+                    delete_url = "http://file_access_server:8002/execute/delete_file"
+                    delete_payload = {"path": filename}
+                    delete_response = httpx.post(delete_url, json=delete_payload, timeout=30)
+                    delete_response.raise_for_status()
+                    result = delete_response.json()
+                    
+                    if "error" in result:
+                        success_message = f"❌ Error deleting file: {result['error']}"
+                    else:
+                        success_message = f"🗑️ Deleted file: {filename}"
+                
+                await async_finalize_job_task(job_id, user_id, conversation_id, success_message)
+                
+            except Exception as e:
+                log.error("File deletion failed", error=str(e), job_id=job_id)
+                await async_finalize_job_task(
+                    job_id, user_id, conversation_id,
+                    f"I couldn't delete the file(s): {str(e)}"
+                )
+        
+        elif operation == "list" or (not operation and ("list" in file_operation.lower() or "show" in file_operation.lower() or "directory" in file_operation.lower())):
+            # List files operation
+            try:
+                log.info("Attempting to list files", job_id=job_id)
+                
+                # Try MCP Gateway first, fallback to direct tool server call
+                try:
+                    mcp_gateway_url = "http://synapse-mcp-gateway:8000/tools/list_files/call"
+                    response = httpx.post(mcp_gateway_url, json={}, timeout=30)
+                    response.raise_for_status()
+                    result = response.json()
+                    log.info("Files listed via MCP Gateway", result=result, job_id=job_id)
+                except Exception as e:
+                    log.warning("MCP Gateway failed, trying direct tool server", error=str(e), job_id=job_id)
+                    # Fallback to direct tool server call
+                    tool_server_url = "http://file_access_server:8002/list_files"
+                    response = httpx.get(tool_server_url, timeout=30)
+                    response.raise_for_status()
+                    result = response.json()
+                    log.info("Files listed via direct tool server", result=result, job_id=job_id)
+                
+                if "files" in result and result["files"]:
+                    files_list = result["files"]
+                    if isinstance(files_list, list):
+                        # Extract filenames from file objects
+                        file_names = [f["name"] if isinstance(f, dict) else f for f in files_list]
+                        files_text = "\n".join([f"📄 {file}" for file in file_names])
+                        success_message = f"📁 **Files in your directory:**\n\n{files_text}"
+                    else:
+                        success_message = f"📁 **Files in your directory:**\n\n{files_list}"
+                elif "error" in result:
+                    success_message = f"❌ Error listing files: {result['error']}"
+                else:
+                    success_message = "📁 Your directory is empty."
+                
+                await async_finalize_job_task(job_id, user_id, conversation_id, success_message)
+                
+            except Exception as e:
+                log.error("File listing failed", error=str(e), job_id=job_id)
+                await async_finalize_job_task(
+                    job_id, user_id, conversation_id,
+                    f"I couldn't list the files: {str(e)}"
+                )
+        
         elif operation == "error":
             await async_finalize_job_task(
                 job_id, user_id, conversation_id,
@@ -491,7 +592,7 @@ JSON:"""
         else:
             await async_finalize_job_task(
                 job_id, user_id, conversation_id,
-                "I can help you read or write files. Please specify what you'd like to do."
+                "I can help you read, write, delete, or list files. Please specify what you'd like to do."
             )
         
     except Exception as e:
@@ -668,33 +769,19 @@ async def async_gmail_task(
         # Create auth token
         user_auth_token = create_internal_service_token(user_id)
         
-        # Try MCP Gateway first, fallback to direct tool server call
-        try:
-            mcp_gateway_url = "http://synapse-mcp-gateway:8000/tools/send_email/call"
-            payload = {
-                "user_auth_token": user_auth_token,
-                "to": to_email,
-                "subject": subject,
-                "body": body
-            }
-            response = httpx.post(mcp_gateway_url, json=payload, timeout=30)
-            response.raise_for_status()
-            result = response.json()
-            log.info("Email sent via MCP Gateway", result=result, job_id=job_id)
-        except Exception as e:
-            log.warning("MCP Gateway failed, trying direct tool server", error=str(e), job_id=job_id)
-            # Fallback to direct tool server call
-            tool_server_url = "http://gmail_server:8008/execute/send_email"
-            payload = {
-                "user_auth_token": user_auth_token,
-                "to": to_email,
-                "subject": subject,
-                "body": body
-            }
-            response = httpx.post(tool_server_url, json=payload, timeout=30)
-            response.raise_for_status()
-            result = response.json()
-            log.info("Email sent via direct tool server", result=result, job_id=job_id)
+        # OPTIMIZATION: Direct tool server call - bypass Tooling Engine router entirely
+        # This eliminates the dual routing confusion: Worker Router → Tool Server (instead of Worker Router → Tooling Router → Tool Server)
+        tool_server_url = "http://gmail_server:8008/execute/send_email"
+        payload = {
+            "user_auth_token": user_auth_token,
+            "to": to_email,
+            "subject": subject,
+            "body": body
+        }
+        response = httpx.post(tool_server_url, json=payload, timeout=30)
+        response.raise_for_status()
+        result = response.json()
+        log.info("Email sent via direct tool server (OPTIMIZED)", result=result, job_id=job_id)
         
         # Handle MCP Gateway response format: {"result": {...}, "error": null}
         if "error" in result and result["error"] is not None:
@@ -786,38 +873,26 @@ async def async_weather_task(
         
         log.info("Extracted location", location=location, job_id=job_id)
         
-        # Try MCP Gateway first, fallback to direct tool server call
-        try:
-            mcp_gateway_url = "http://synapse-mcp-gateway:8000/tools/get_weather/call"
-            payload = {
-                "location": location,
-                "user_id": user_id
-            }
-            response = httpx.post(mcp_gateway_url, json=payload, timeout=30)
-            response.raise_for_status()
-            result = response.json()
-            log.info("Weather retrieved via MCP Gateway", result=result, job_id=job_id)
-        except Exception as e:
-            log.warning("MCP Gateway failed, trying direct tool server", error=str(e), job_id=job_id)
-            # Fallback to direct tool server call
-            tool_server_url = "http://weather_server:8006/execute/get_weather"
-            payload = {
-                "location": location,
-                "user_id": user_id
-            }
-            response = httpx.post(tool_server_url, json=payload, timeout=30)
-            response.raise_for_status()
-            result = response.json()
-            log.info("Weather retrieved via direct tool server", result=result, job_id=job_id)
+        # OPTIMIZATION: Direct tool server call - bypass Tooling Engine router entirely
+        # This eliminates the dual routing confusion: Worker Router → Tool Server (instead of Worker Router → Tooling Router → Tool Server)
+        tool_server_url = "http://weather_server:8006/execute/get_weather"
+        payload = {
+            "location": location,
+            "user_id": user_id
+        }
+        response = httpx.post(tool_server_url, json=payload, timeout=30)
+        response.raise_for_status()
+        result = response.json()
+        log.info("Weather retrieved via direct tool server (OPTIMIZED)", result=result, job_id=job_id)
         
-        if "error" in result:
+        if result.get("error"):
             await async_finalize_job_task(
                 job_id, user_id, conversation_id,
                 f"❌ Weather error: {result['error']}"
             )
             return
         
-        weather_info = result.get("weather", {})
+        weather_info = result.get("result", {}).get("weather", {})
         location = weather_info.get("location", "Unknown location")
         temperature = weather_info.get("temperature", "N/A")
         description = weather_info.get("description", "No description available")
@@ -996,7 +1071,6 @@ async def async_finalize_job_task(
     user_id_str: str,
     conversation_id_str: Optional[str],
     final_response: str,
-    follow_up_prompt: Optional[str] = None,
 ) -> None:
     job_id, user_id = uuid.UUID(job_id_str), uuid.UUID(user_id_str)
     conversation_id = None
@@ -1010,64 +1084,31 @@ async def async_finalize_job_task(
         db_service = RealDatabaseService(session)
         redis_service = RealRedisService(redis_client)
 
-        if follow_up_prompt:
-            clarification_request = WSClarificationRequest(
+        result_payload = {"response": final_response}
+        if conversation_id:
+            await db_service.add_chat_message(
+                user_id=user_id,
+                conversation_id=conversation_id,
+                role="assistant",
+                content=final_response,
                 job_id=job_id,
-                query_text=follow_up_prompt,
-                options=["Yes, proceed.", "No, stop here."],
+            )
+            await redis_service.add_message_to_history(
+                conversation_id=str(conversation_id),
+                message={"role": "assistant", "content": final_response},
             )
 
-            # Save job state for resume
-            job_state_to_save = {
-                "clarification_request": clarification_request.model_dump(mode="json"),
-                "conversation_id": conversation_id_str,
-            }
-            await redis_service.set_job_state(str(job_id), job_state_to_save)
-
-            update_payload = {
-                "status": JobStateEnum.AWAITING_CLARIFICATION.value,
-                "initial_response": final_response,
-                "clarification_request": clarification_request.model_dump(mode="json"),
-                "user_id": user_id_str,
-            }
-            await db_service.update_job_status(
-                job_id, JobStateEnum.AWAITING_CLARIFICATION, result=update_payload
-            )
-            await redis_service.publish_job_update(job_id, {
-                "status": JobStateEnum.AWAITING_CLARIFICATION.value,
+        await db_service.update_job_status(
+            job_id, JobStateEnum.COMPLETED, result=result_payload
+        )
+        await redis_service.publish_job_update(
+            job_id,
+            {
+                "status": JobStateEnum.COMPLETED.value,
                 "result": final_response,  # Send clean text instead of raw JSON
                 "user_id": user_id_str,
-            })
-            log.info(
-                "Job paused for confirmation. Conversation context saved.",
-                job_id=job_id_str,
-            )
-        else:
-            result_payload = {"response": final_response, "follow_up_prompt": None}
-            if conversation_id:
-                await db_service.add_chat_message(
-                    user_id=user_id,
-                    conversation_id=conversation_id,
-                    role="assistant",
-                    content=final_response,
-                    job_id=job_id,
-                )
-                await redis_service.add_message_to_history(
-                    conversation_id=str(conversation_id),
-                    message={"role": "assistant", "content": final_response},
-                )
-
-            await db_service.update_job_status(
-                job_id, JobStateEnum.COMPLETED, result=result_payload
-            )
-            await redis_service.publish_job_update(
-                job_id,
-                {
-                    "status": JobStateEnum.COMPLETED.value,
-                    "result": final_response,  # Send clean text instead of raw JSON
-                    "user_id": user_id_str,
-                },
-            )
+            },
+        )
 
 
 # ==============================================================================
@@ -1134,8 +1175,9 @@ async def async_browser_automation_task(
 ) -> None:
     """
     Execute browser automation using the new universal browser automation system.
+    OPTIMIZED: Direct tool server routing - bypasses Tooling Engine router to eliminate dual routing confusion.
     """
-    log.info("Executing browser automation task", job_id=job_id, browser_request=browser_request[:100])
+    log.info("Executing browser automation task (OPTIMIZED - direct routing)", job_id=job_id, browser_request=browser_request[:100])
     
     # Try to parse structured details from LLM router
     parsed_details = None
@@ -1151,29 +1193,17 @@ async def async_browser_automation_task(
         # Create auth token
         user_auth_token = create_internal_service_token(user_id)
         
-        # Try MCP Gateway first, fallback to direct tool server call
-        try:
-            mcp_gateway_url = "http://synapse-mcp-gateway:8000/tools/browser_automation/call"
-            payload = {
-                "user_auth_token": user_auth_token,
-                "user_request": browser_request  # Use the new universal parameter name
-            }
-            response = httpx.post(mcp_gateway_url, json=payload, timeout=30)
-            response.raise_for_status()
-            result = response.json()
-            log.info("Browser automation via MCP Gateway", result=result, job_id=job_id)
-        except Exception as e:
-            log.warning("MCP Gateway failed, trying direct tool server", error=str(e), job_id=job_id)
-            # Fallback to direct tool server call
-            tool_server_url = "http://browser_server:8005/execute/browser_automation"
-            payload = {
-                "user_auth_token": user_auth_token,
-                "user_request": browser_request
-            }
-            response = httpx.post(tool_server_url, json=payload, timeout=30)
-            response.raise_for_status()
-            result = response.json()
-            log.info("Browser automation via direct tool server", result=result, job_id=job_id)
+        # OPTIMIZATION: Direct tool server call - bypass Tooling Engine router entirely
+        # This eliminates the dual routing confusion: Worker Router → Tool Server (instead of Worker Router → Tooling Router → Tool Server)
+        tool_server_url = "http://browser_server:8005/execute/browser_automation"
+        payload = {
+            "user_auth_token": user_auth_token,
+            "user_request": browser_request
+        }
+        response = httpx.post(tool_server_url, json=payload, timeout=30)
+        response.raise_for_status()
+        result = response.json()
+        log.info("Browser automation via direct tool server (OPTIMIZED)", result=result, job_id=job_id)
         
         # Handle MCP Gateway response format: {"result": {...}, "error": null}
         if "error" in result and result["error"] is not None:
@@ -1240,304 +1270,10 @@ def browser_automation_task(**kwargs) -> None:
     _run(async_browser_automation_task(**kwargs))
 
 
-async def async_multi_step_automation_task(
-    job_id: str, user_id: str, conversation_id: str, automation_request: str, original_text: str
-) -> None:
-    """
-    Execute multi-step automation tasks with proper sequential execution.
-    """
-    log.info("Executing multi-step automation task", job_id=job_id, automation_request=automation_request[:100])
-    
-    try:
-        request_lower = automation_request.lower()
-        user_auth_token = create_internal_service_token(user_id)
-        
-        # Parse multi-step requests
-        steps = []
-        
-        if " and then " in request_lower or " then " in request_lower:
-            # Multi-step request - split into steps
-            parts = request_lower.split(" and then ")
-            if len(parts) < 2:
-                parts = request_lower.split(" then ")
-            
-            for part in parts:
-                steps.append(part.strip())
-        elif " and compare with " in request_lower or " compare with " in request_lower:
-            # Comparison request - split into steps
-            parts = request_lower.split(" and compare with ")
-            if len(parts) < 2:
-                parts = request_lower.split(" compare with ")
-            
-            for part in parts:
-                steps.append(part.strip())
-        else:
-            # Single step - treat as one step
-            steps = [automation_request]
-        
-        log.info("Multi-step automation parsed", job_id=job_id, steps=steps, step_count=len(steps))
-        
-        # Parse delays from steps (e.g., "after 1 min", "in 5 minutes", "wait 30 seconds then")
-        def parse_delay(step_text: str) -> tuple[str, int]:
-            """Extract delay in seconds and clean action text. Returns (clean_action, delay_seconds)"""
-            import re
-            
-            # Patterns for delay extraction
-            delay_patterns = [
-                (r'\bafter\s+(\d+)\s*(min|mins|minute|minutes)\b', lambda m: int(m.group(1)) * 60),
-                (r'\bin\s+(\d+)\s*(min|mins|minute|minutes)\b', lambda m: int(m.group(1)) * 60),
-                (r'\bwait\s+(\d+)\s*(min|mins|minute|minutes)\s+then\b', lambda m: int(m.group(1)) * 60),
-                (r'\bafter\s+(\d+)\s*(sec|secs|second|seconds)\b', lambda m: int(m.group(1))),
-                (r'\bin\s+(\d+)\s*(sec|secs|second|seconds)\b', lambda m: int(m.group(1))),
-                (r'\bwait\s+(\d+)\s*(sec|secs|second|seconds)\s+then\b', lambda m: int(m.group(1))),
-            ]
-            
-            delay_seconds = 0
-            clean_text = step_text
-            
-            for pattern, converter in delay_patterns:
-                match = re.search(pattern, step_text, re.IGNORECASE)
-                if match:
-                    delay_seconds = converter(match)
-                    # Remove the delay part from the text
-                    clean_text = re.sub(pattern, '', step_text, flags=re.IGNORECASE).strip()
-                    break
-            
-            return clean_text, delay_seconds
-        
-        # Parse delays from each step
-        steps_with_delays = []
-        for step in steps:
-            clean_action, delay = parse_delay(step)
-            steps_with_delays.append({
-                'action': clean_action,
-                'delay': delay,
-                'original': step
-            })
-        
-        log.info("Steps parsed with delays", job_id=job_id, steps_with_delays=steps_with_delays)
-        
-        # Execute steps using Jarvis automation server for real server calls
-        results = []
-        
-        # Call the enhanced Jarvis automation server
-        jarvis_payload = {
-            "user_request": automation_request,
-            "user_auth_token": user_auth_token,
-            "user_id": user_id
-        }
-        
-        try:
-            async with httpx.AsyncClient() as client:
-                response = await client.post(
-                    "http://jarvis_automation_server:8009/execute/jarvis_automation",
-                    json=jarvis_payload,
-                    timeout=60
-                )
-                response.raise_for_status()
-                jarvis_result = await response.json()
-                
-                log.info("Jarvis automation completed", 
-                        job_id=job_id, 
-                        steps_executed=jarvis_result.get("steps_executed", []),
-                        status=jarvis_result.get("status"))
-                
-                # Process the results
-                for step_result in jarvis_result.get("steps_executed", []):
-                    results.append({
-                        "step": step_result.get("action", "unknown"),
-                        "status": step_result.get("status", "unknown"),
-                        "result": step_result.get("result", {}),
-                        "step_number": step_result.get("step_number", 0)
-                    })
-                
-        except Exception as e:
-            log.error("Jarvis automation failed, falling back to URL construction", 
-                     error=str(e), job_id=job_id)
-            
-            # Fallback to original URL construction for backward compatibility
-            for i, step_info in enumerate(steps_with_delays):
-                # Wait for delay if specified
-                if step_info['delay'] > 0:
-                    # Send waiting message to user
-                    delay_minutes = step_info['delay'] / 60
-                    if delay_minutes >= 1:
-                        wait_msg = f"⏰ Waiting {int(delay_minutes)} minute(s) before executing: {step_info['action']}"
-                    else:
-                        wait_msg = f"⏰ Waiting {step_info['delay']} second(s) before executing: {step_info['action']}"
-                    
-                    try:
-                        async with get_redis_context() as redis_client:
-                            waiting_message = {
-                                "job_id": job_id,
-                                "status": "PROCESSING",
-                                "result": wait_msg,
-                                "user_id": user_id
-                            }
-                            await redis_client.publish("job-updates", json.dumps(waiting_message))
-                    except Exception as e:
-                        log.error("Failed to send waiting message", error=str(e), job_id=job_id)
-                    
-                    log.info("⏰ Waiting before executing step", 
-                            job_id=job_id, 
-                            step=i+1, 
-                            delay_seconds=step_info['delay'],
-                            action=step_info['action'])
-                    await asyncio.sleep(step_info['delay'])
-                
-                # Use the clean action text (without delay)
-                step = step_info['action']
-                step_lower = step.lower()
-                
-                if any(word in step_lower for word in ["search", "find", "look for"]):
-                    if "youtube" in step_lower:
-                        query = step_lower.replace("search for", "").replace("youtube", "").replace("find", "").replace("look for", "").strip()
-                        url = f"https://www.youtube.com/results?search_query={query.replace(' ', '+')}"
-                        action = "search_youtube"
-                    else:
-                        query = step_lower.replace("search for", "").replace("find", "").replace("look for", "").strip()
-                        url = f"https://www.google.com/search?q={query.replace(' ', '+')}"
-                        action = "search_google"
-                        
-                elif any(word in step_lower for word in ["play", "music", "song", "video"]):
-                    if "youtube" in step_lower:
-                        if "trending" in step_lower:
-                            url = "https://www.youtube.com/feed/trending"
-                            action = "play_trending"
-                        else:
-                            url = "https://www.youtube.com"
-                            action = "play_youtube"
-                    else:
-                        url = "https://www.youtube.com"
-                        action = "play_youtube"
-                        
-                elif any(word in step_lower for word in ["open", "navigate", "go to"]):
-                    if "gmail" in step_lower:
-                        url = "https://mail.google.com"
-                        action = "open_gmail"
-                    elif "youtube" in step_lower:
-                        url = "https://www.youtube.com"
-                        action = "open_youtube"
-                    else:
-                        url = "https://www.google.com"
-                        action = "open_website"
-                else:
-                    url = "https://www.google.com"
-                    action = "open_website"
-            
-            # Execute the step
-            try:
-                # Use browser automation for this step
-                browser_payload = {
-                    "user_auth_token": user_auth_token,
-                    "user_request": step  # Use clean action without delay
-                }
-                
-                browser_url = "http://browser_server:8005/execute/browser_automation"
-                async with httpx.AsyncClient() as client:
-                    response = await client.post(browser_url, json=browser_payload, timeout=30.0)
-                    
-                    if response.status_code == 200:
-                        result = response.json()
-                        results.append({
-                            "step": i + 1,
-                            "action": action,
-                            "url": url,
-                            "success": True,
-                            "result": result
-                        })
-                        log.info("Step executed successfully", job_id=job_id, step=i+1, action=action, url=url)
-                        
-                        # Send browser automation message for frontend handling
-                        if result.get("frontend_handling"):
-                            try:
-                                browser_message = {
-                                    "type": "browser_automation",
-                                    "content": {
-                                        "url": url,
-                                        "message": f"Step {i+1}: {action.replace('_', ' ').title()} - {step}",
-                                        "action": action,
-                                        "platform": "web",
-                                        "query": step,
-                                        "step_number": i + 1,
-                                        "total_steps": len(steps),
-                                        "automation_type": "multi_step",
-                                        "new_window": True,
-                                        "auto_play": "play" in action,
-                                        "instructions": {
-                                            "wait_for_load": 3,
-                                            "auto_click": "play" in action,
-                                            "focus_window": True
-                                        }
-                                    },
-                                    "user_id": user_id,
-                                    "conversation_id": conversation_id,
-                                    "job_id": job_id
-                                }
-                                
-                                async with get_redis_context() as redis_client:
-                                    await redis_client.publish("job-updates", json.dumps(browser_message))
-                                log.info("Multi-step browser automation message sent", job_id=job_id, step=i+1, url=url)
-                            except Exception as e:
-                                log.error("Failed to send browser automation message", job_id=job_id, step=i+1, error=str(e))
-                        
-                        # Wait between steps (except for the last step)
-                        if i < len(steps) - 1:
-                            log.info("Waiting between steps", job_id=job_id, step=i+1, wait_seconds=3)
-                            await asyncio.sleep(3)  # Wait 3 seconds between steps
-                            
-                    else:
-                        results.append({
-                            "step": i + 1,
-                            "action": action,
-                            "url": url,
-                            "success": False,
-                            "error": f"HTTP {response.status_code}"
-                        })
-                        log.error("Step failed", job_id=job_id, step=i+1, action=action, status=response.status_code)
-                        
-            except Exception as e:
-                results.append({
-                    "step": i + 1,
-                    "action": action,
-                    "url": url,
-                    "success": False,
-                    "error": str(e)
-                })
-                log.error("Step execution error", job_id=job_id, step=i+1, action=action, error=str(e))
-        
-        # Generate final success message
-        successful_steps = [r for r in results if r["success"]]
-        failed_steps = [r for r in results if not r["success"]]
-        
-        if len(successful_steps) == len(steps_with_delays):
-            # Fix f-string backslash issue by extracting the join operation
-            step_descriptions = []
-            for r in successful_steps:
-                action_title = r["action"].replace("_", " ").title()
-                step_descriptions.append(f'Step {r["step"]}: {action_title}')
-            success_message = f"✅ Multi-step automation completed successfully! Executed {len(steps_with_delays)} steps: {', '.join(step_descriptions)}"
-        elif len(successful_steps) > 0:
-            failed_step_numbers = [f'Step {r["step"]}' for r in failed_steps]
-            success_message = f"⚠️ Multi-step automation partially completed: {len(successful_steps)}/{len(steps_with_delays)} steps successful. Failed steps: {', '.join(failed_step_numbers)}"
-        else:
-            success_message = f"❌ Multi-step automation failed: All {len(steps_with_delays)} steps failed"
-        
-        log.info("Multi-step automation completed", job_id=job_id, total_steps=len(steps_with_delays), successful=len(successful_steps), failed=len(failed_steps))
-        
-        # Send final response
-        await async_finalize_job_task(job_id, user_id, conversation_id, success_message)
-        
-    except Exception as e:
-        error_message = f"❌ Multi-step automation error: {str(e)}"
-        log.error("Multi-step automation task failed", job_id=job_id, error=str(e))
-        
-        await async_finalize_job_task(job_id, user_id, conversation_id, error_message)
+# REMOVED: async_multi_step_automation_task - use async_jarvis_automation_task instead
 
 
-@app.task(name="multi_step_automation_task", base=ResilientTask)
-def multi_step_automation_task(**kwargs) -> None:
-    _run(async_multi_step_automation_task(**kwargs))
+# REMOVED: multi_step_automation_task - use jarvis_automation_task instead
 
 
 async def async_jarvis_automation_task(
@@ -1545,37 +1281,26 @@ async def async_jarvis_automation_task(
 ) -> None:
     """
     Execute Jarvis-like intelligent automation with multi-step workflows and server integration.
+    OPTIMIZED: Direct tool server routing - bypasses Tooling Engine router to eliminate dual routing confusion.
     """
-    log.info("Executing Jarvis automation task", job_id=job_id, jarvis_request=jarvis_request[:100])
+    log.info("Executing Jarvis automation task (OPTIMIZED - direct routing)", job_id=job_id, jarvis_request=jarvis_request[:100])
     
     try:
         user_auth_token = create_internal_service_token(user_id)
         
-        # Try MCP Gateway first, fallback to direct tool server call
-        try:
-            mcp_gateway_url = "http://synapse-mcp-gateway:8000/tools/jarvis_automation/call"
-            payload = {
-                "user_request": jarvis_request,
-                "user_auth_token": user_auth_token,
-                "user_id": user_id
-            }
-            response = httpx.post(mcp_gateway_url, json=payload, timeout=60)
+        # OPTIMIZATION: Direct tool server call - bypass Tooling Engine router entirely
+        # This eliminates the dual routing confusion: Worker Router → Tool Server (instead of Worker Router → Tooling Router → Tool Server)
+        tool_server_url = "http://jarvis_automation_server:8012/execute/jarvis_automation"
+        payload = {
+            "user_request": jarvis_request,
+            "user_auth_token": user_auth_token,
+            "user_id": user_id
+        }
+        async with httpx.AsyncClient() as client:
+            response = await client.post(tool_server_url, json=payload, timeout=60)
             response.raise_for_status()
             result = response.json()
-            log.info("Jarvis automation via MCP Gateway", result=result, job_id=job_id)
-        except Exception as e:
-            log.warning("MCP Gateway failed for jarvis_automation, trying direct tool server", error=str(e), job_id=job_id)
-            # Fallback to direct tool server call
-            tool_server_url = "http://jarvis_automation_server:8012/execute/jarvis_automation"
-            payload = {
-                "user_request": jarvis_request,
-                "user_auth_token": user_auth_token,
-                "user_id": user_id
-            }
-            response = httpx.post(tool_server_url, json=payload, timeout=60)
-            response.raise_for_status()
-            result = response.json()
-            log.info("Jarvis automation via direct tool server", result=result, job_id=job_id)
+        log.info("Jarvis automation via direct tool server (OPTIMIZED)", result=result, job_id=job_id)
         
         # Handle MCP Gateway response format: {"result": {...}, "error": null}
         if "error" in result and result["error"] is not None:
@@ -1642,6 +1367,601 @@ async def async_jarvis_automation_task(
 @app.task(name="jarvis_automation_task", base=ResilientTask)
 def jarvis_automation_task(**kwargs) -> None:
     _run(async_jarvis_automation_task(**kwargs))
+
+
+async def async_real_browser_automation_task(
+    job_id: str, user_id: str, conversation_id: str, browser_request: str, original_text: str
+) -> None:
+    """
+    Execute automation using local MCP Chatbot (browser, notion, database, windows, airbnb).
+    Routes to local MCP bridge service for full MCP chatbot integration.
+    """
+    log.info("Executing MCP automation task (LOCAL MCP)", job_id=job_id, browser_request=browser_request[:100])
+    
+    try:
+        # Call the local MCP bridge service with auto-detection
+        bridge_url = "http://localhost:8001/automation/real-browser"
+        payload = {
+            "user_request": browser_request,
+            "user_id": user_id,
+            "conversation_id": conversation_id,
+            "automation_type": "auto-detect"  # Let bridge auto-detect the type
+        }
+        
+        async with httpx.AsyncClient(timeout=60) as client:
+            response = await client.post(bridge_url, json=payload)
+            response.raise_for_status()
+            result = response.json()
+        
+        log.info("MCP automation via bridge", result=result, job_id=job_id)
+        
+        # Handle response
+        if result.get("status") == "success":
+            automation_result = result.get("result", {})
+            if automation_result.get("status") == "success":
+                automation_type = result.get('automation_type', 'automation')
+                success_message = f"✅ **{automation_type.title()} Automation Completed**\n\n{automation_result.get('message', 'Automation executed successfully')}"
+                await async_finalize_job_task(
+                    job_id=job_id,
+                    user_id=user_id,
+                    conversation_id=conversation_id,
+                    success=True,
+                    result=success_message,
+                    original_text=original_text
+                )
+            else:
+                error_message = f"❌ **MCP Automation Failed**\n\n{automation_result.get('error', 'Unknown error occurred')}"
+                await async_finalize_job_task(
+                    job_id=job_id,
+                    user_id=user_id,
+                    conversation_id=conversation_id,
+                    success=False,
+                    result=error_message,
+                    original_text=original_text
+                )
+        else:
+            error_message = f"❌ **MCP Bridge Error**\n\n{result.get('detail', 'Bridge service error')}"
+            await async_finalize_job_task(
+                job_id=job_id,
+                user_id=user_id,
+                conversation_id=conversation_id,
+                success=False,
+                result=error_message,
+                original_text=original_text
+            )
+            
+    except httpx.TimeoutException:
+        error_message = "❌ **MCP Automation Timeout**\n\nMCP bridge service did not respond within 60 seconds. Please try again."
+        await async_finalize_job_task(
+            job_id=job_id,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            success=False,
+            result=error_message,
+            original_text=original_text
+        )
+    except httpx.ConnectError:
+        error_message = "❌ **MCP Bridge Connection Error**\n\nCannot connect to MCP bridge service on localhost:8001. Please ensure the bridge service is running."
+        await async_finalize_job_task(
+            job_id=job_id,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            success=False,
+            result=error_message,
+            original_text=original_text
+        )
+    except Exception as e:
+        log.error("MCP automation task failed", error=str(e), job_id=job_id)
+        error_message = f"❌ **MCP Automation Error**\n\n{str(e)}"
+        await async_finalize_job_task(
+            job_id=job_id,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            success=False,
+            result=error_message,
+            original_text=original_text
+        )
+
+
+@app.task(name="real_browser_automation_task", base=ResilientTask)
+def real_browser_automation_task(**kwargs) -> None:
+    _run(async_real_browser_automation_task(**kwargs))
+
+
+async def async_notion_automation_task(
+    job_id: str, user_id: str, conversation_id: str, notion_request: str, original_text: str
+) -> None:
+    """Execute Notion automation using MCP Chatbot"""
+    log.info("Executing Notion automation task", job_id=job_id, notion_request=notion_request[:100])
+    
+    try:
+        bridge_url = "http://localhost:8001/automation/notion"
+        payload = {
+            "user_request": notion_request,
+            "user_id": user_id,
+            "conversation_id": conversation_id
+        }
+        
+        async with httpx.AsyncClient(timeout=60) as client:
+            response = await client.post(bridge_url, json=payload)
+            response.raise_for_status()
+            result = response.json()
+        
+        log.info("Notion automation via MCP bridge", result=result, job_id=job_id)
+        
+        if result.get("status") == "success":
+            automation_result = result.get("result", {})
+            if automation_result.get("status") == "success":
+                success_message = f"✅ **Notion Automation Completed**\n\n{automation_result.get('message', 'Notion operation executed successfully')}"
+                await async_finalize_job_task(
+                    job_id=job_id, user_id=user_id, conversation_id=conversation_id,
+                    success=True, result=success_message, original_text=original_text
+                )
+            else:
+                error_message = f"❌ **Notion Automation Failed**\n\n{automation_result.get('error', 'Unknown error occurred')}"
+                await async_finalize_job_task(
+                    job_id=job_id, user_id=user_id, conversation_id=conversation_id,
+                    success=False, result=error_message, original_text=original_text
+                )
+        else:
+            error_message = f"❌ **MCP Bridge Error**\n\n{result.get('detail', 'Bridge service error')}"
+            await async_finalize_job_task(
+                job_id=job_id, user_id=user_id, conversation_id=conversation_id,
+                success=False, result=error_message, original_text=original_text
+            )
+            
+    except Exception as e:
+        log.error("Notion automation task failed", error=str(e), job_id=job_id)
+        error_message = f"❌ **Notion Automation Error**\n\n{str(e)}"
+        await async_finalize_job_task(
+            job_id=job_id, user_id=user_id, conversation_id=conversation_id,
+            success=False, result=error_message, original_text=original_text
+        )
+
+
+@app.task(name="notion_automation_task", base=ResilientTask)
+def notion_automation_task(**kwargs) -> None:
+    _run(async_notion_automation_task(**kwargs))
+
+
+async def async_database_automation_task(
+    job_id: str, user_id: str, conversation_id: str, database_request: str, original_text: str
+) -> None:
+    """Execute database automation using MCP Chatbot"""
+    log.info("Executing database automation task", job_id=job_id, database_request=database_request[:100])
+    
+    try:
+        bridge_url = "http://localhost:8001/automation/database"
+        payload = {
+            "user_request": database_request,
+            "user_id": user_id,
+            "conversation_id": conversation_id
+        }
+        
+        async with httpx.AsyncClient(timeout=60) as client:
+            response = await client.post(bridge_url, json=payload)
+            response.raise_for_status()
+            result = response.json()
+        
+        log.info("Database automation via MCP bridge", result=result, job_id=job_id)
+        
+        if result.get("status") == "success":
+            automation_result = result.get("result", {})
+            if automation_result.get("status") == "success":
+                success_message = f"✅ **Database Automation Completed**\n\n{automation_result.get('message', 'Database operation executed successfully')}"
+                await async_finalize_job_task(
+                    job_id=job_id, user_id=user_id, conversation_id=conversation_id,
+                    success=True, result=success_message, original_text=original_text
+                )
+            else:
+                error_message = f"❌ **Database Automation Failed**\n\n{automation_result.get('error', 'Unknown error occurred')}"
+                await async_finalize_job_task(
+                    job_id=job_id, user_id=user_id, conversation_id=conversation_id,
+                    success=False, result=error_message, original_text=original_text
+                )
+        else:
+            error_message = f"❌ **MCP Bridge Error**\n\n{result.get('detail', 'Bridge service error')}"
+            await async_finalize_job_task(
+                job_id=job_id, user_id=user_id, conversation_id=conversation_id,
+                success=False, result=error_message, original_text=original_text
+            )
+            
+    except Exception as e:
+        log.error("Database automation task failed", error=str(e), job_id=job_id)
+        error_message = f"❌ **Database Automation Error**\n\n{str(e)}"
+        await async_finalize_job_task(
+            job_id=job_id, user_id=user_id, conversation_id=conversation_id,
+            success=False, result=error_message, original_text=original_text
+        )
+
+
+@app.task(name="database_automation_task", base=ResilientTask)
+def database_automation_task(**kwargs) -> None:
+    _run(async_database_automation_task(**kwargs))
+
+
+async def async_windows_automation_task(
+    job_id: str, user_id: str, conversation_id: str, windows_request: str, original_text: str
+) -> None:
+    """Execute Windows automation using MCP Chatbot"""
+    log.info("Executing Windows automation task", job_id=job_id, windows_request=windows_request[:100])
+    
+    try:
+        bridge_url = "http://localhost:8001/automation/windows"
+        payload = {
+            "user_request": windows_request,
+            "user_id": user_id,
+            "conversation_id": conversation_id
+        }
+        
+        async with httpx.AsyncClient(timeout=60) as client:
+            response = await client.post(bridge_url, json=payload)
+            response.raise_for_status()
+            result = response.json()
+        
+        log.info("Windows automation via MCP bridge", result=result, job_id=job_id)
+        
+        if result.get("status") == "success":
+            automation_result = result.get("result", {})
+            if automation_result.get("status") == "success":
+                success_message = f"✅ **Windows Automation Completed**\n\n{automation_result.get('message', 'Windows operation executed successfully')}"
+                await async_finalize_job_task(
+                    job_id=job_id, user_id=user_id, conversation_id=conversation_id,
+                    success=True, result=success_message, original_text=original_text
+                )
+            else:
+                error_message = f"❌ **Windows Automation Failed**\n\n{automation_result.get('error', 'Unknown error occurred')}"
+                await async_finalize_job_task(
+                    job_id=job_id, user_id=user_id, conversation_id=conversation_id,
+                    success=False, result=error_message, original_text=original_text
+                )
+        else:
+            error_message = f"❌ **MCP Bridge Error**\n\n{result.get('detail', 'Bridge service error')}"
+            await async_finalize_job_task(
+                job_id=job_id, user_id=user_id, conversation_id=conversation_id,
+                success=False, result=error_message, original_text=original_text
+            )
+            
+    except Exception as e:
+        log.error("Windows automation task failed", error=str(e), job_id=job_id)
+        error_message = f"❌ **Windows Automation Error**\n\n{str(e)}"
+        await async_finalize_job_task(
+            job_id=job_id, user_id=user_id, conversation_id=conversation_id,
+            success=False, result=error_message, original_text=original_text
+        )
+
+
+@app.task(name="windows_automation_task", base=ResilientTask)
+def windows_automation_task(**kwargs) -> None:
+    _run(async_windows_automation_task(**kwargs))
+
+
+async def async_airbnb_automation_task(
+    job_id: str, user_id: str, conversation_id: str, airbnb_request: str, original_text: str
+) -> None:
+    """Execute Airbnb automation using MCP Chatbot"""
+    log.info("Executing Airbnb automation task", job_id=job_id, airbnb_request=airbnb_request[:100])
+    
+    try:
+        bridge_url = "http://localhost:8001/automation/airbnb"
+        payload = {
+            "user_request": airbnb_request,
+            "user_id": user_id,
+            "conversation_id": conversation_id
+        }
+        
+        async with httpx.AsyncClient(timeout=60) as client:
+            response = await client.post(bridge_url, json=payload)
+            response.raise_for_status()
+            result = response.json()
+        
+        log.info("Airbnb automation via MCP bridge", result=result, job_id=job_id)
+        
+        if result.get("status") == "success":
+            automation_result = result.get("result", {})
+            if automation_result.get("status") == "success":
+                success_message = f"✅ **Airbnb Automation Completed**\n\n{automation_result.get('message', 'Airbnb operation executed successfully')}"
+                await async_finalize_job_task(
+                    job_id=job_id, user_id=user_id, conversation_id=conversation_id,
+                    success=True, result=success_message, original_text=original_text
+                )
+            else:
+                error_message = f"❌ **Airbnb Automation Failed**\n\n{automation_result.get('error', 'Unknown error occurred')}"
+                await async_finalize_job_task(
+                    job_id=job_id, user_id=user_id, conversation_id=conversation_id,
+                    success=False, result=error_message, original_text=original_text
+                )
+        else:
+            error_message = f"❌ **MCP Bridge Error**\n\n{result.get('detail', 'Bridge service error')}"
+            await async_finalize_job_task(
+                job_id=job_id, user_id=user_id, conversation_id=conversation_id,
+                success=False, result=error_message, original_text=original_text
+            )
+            
+    except Exception as e:
+        log.error("Airbnb automation task failed", error=str(e), job_id=job_id)
+        error_message = f"❌ **Airbnb Automation Error**\n\n{str(e)}"
+        await async_finalize_job_task(
+            job_id=job_id, user_id=user_id, conversation_id=conversation_id,
+            success=False, result=error_message, original_text=original_text
+        )
+
+
+@app.task(name="airbnb_automation_task", base=ResilientTask)
+def airbnb_automation_task(**kwargs) -> None:
+    _run(async_airbnb_automation_task(**kwargs))
+
+
+async def async_google_drive_task(
+    job_id: str, user_id: str, conversation_id: str, drive_request: str, original_text: str
+) -> None:
+    """Execute Google Drive operations using Tooling Engine"""
+    log.info("Executing Google Drive task", job_id=job_id, drive_request=drive_request[:100])
+    
+    try:
+        # Call Tooling Engine Google Drive server
+        drive_url = "http://tooling_engine:8000/execute"
+        
+        # Parse the request to determine the operation
+        request_lower = drive_request.lower()
+        
+        if "upload" in request_lower:
+            operation = "upload_to_drive"
+            # Extract file path from request (simplified parsing)
+            file_path = "example.txt"  # This would need proper parsing
+            payload = {
+                "tool": operation,
+                "args": {
+                    "file_path": file_path,
+                    "folder_id": "root",
+                    "user_auth_token": user_id
+                }
+            }
+        elif "download" in request_lower:
+            operation = "download_from_drive"
+            file_id = "example_file_id"  # This would need proper parsing
+            payload = {
+                "tool": operation,
+                "args": {
+                    "file_id": file_id,
+                    "download_path": "./downloads/",
+                    "user_auth_token": user_id
+                }
+            }
+        elif "create" in request_lower and "folder" in request_lower:
+            operation = "create_drive_folder"
+            folder_name = "New Folder"  # This would need proper parsing
+            payload = {
+                "tool": operation,
+                "args": {
+                    "folder_name": folder_name,
+                    "parent_folder_id": "root",
+                    "user_auth_token": user_id
+                }
+            }
+        elif "share" in request_lower:
+            operation = "share_drive_file"
+            file_id = "example_file_id"  # This would need proper parsing
+            email = "example@email.com"  # This would need proper parsing
+            payload = {
+                "tool": operation,
+                "args": {
+                    "file_id": file_id,
+                    "email": email,
+                    "role": "reader",
+                    "user_auth_token": user_id
+                }
+            }
+        elif "sync" in request_lower:
+            operation = "sync_drive"
+            local_path = "./local_folder"  # This would need proper parsing
+            payload = {
+                "tool": operation,
+                "args": {
+                    "local_path": local_path,
+                    "drive_folder_id": "root",
+                    "user_auth_token": user_id
+                }
+            }
+        else:
+            operation = "list_drive_files"
+            payload = {
+                "tool": operation,
+                "args": {
+                    "folder_id": "root",
+                    "user_auth_token": user_id
+                }
+            }
+        
+        async with httpx.AsyncClient(timeout=60) as client:
+            response = await client.post(drive_url, json=payload)
+            response.raise_for_status()
+            result = response.json()
+        
+        log.info("Google Drive operation completed", result=result, job_id=job_id)
+        
+        if result.get("status") == "success":
+            success_message = f"✅ **Google Drive Operation Completed**\n\n{result.get('action', 'Operation')} executed successfully"
+            await async_finalize_job_task(
+                job_id=job_id, user_id=user_id, conversation_id=conversation_id,
+                success=True, result=success_message, original_text=original_text
+            )
+        else:
+            error_message = f"❌ **Google Drive Operation Failed**\n\n{result.get('error', 'Unknown error occurred')}"
+            await async_finalize_job_task(
+                job_id=job_id, user_id=user_id, conversation_id=conversation_id,
+                success=False, result=error_message, original_text=original_text
+            )
+            
+    except Exception as e:
+        log.error("Google Drive task failed", error=str(e), job_id=job_id)
+        error_message = f"❌ **Google Drive Error**\n\n{str(e)}"
+        await async_finalize_job_task(
+            job_id=job_id, user_id=user_id, conversation_id=conversation_id,
+            success=False, result=error_message, original_text=original_text
+        )
+
+
+@app.task(name="google_drive_task", base=ResilientTask)
+def google_drive_task(**kwargs) -> None:
+    _run(async_google_drive_task(**kwargs))
+
+
+async def async_google_sheets_task(
+    job_id: str, user_id: str, conversation_id: str, sheets_request: str, original_text: str
+) -> None:
+    """Execute Google Sheets operations using Tooling Engine"""
+    log.info("Executing Google Sheets task", job_id=job_id, sheets_request=sheets_request[:100])
+    
+    try:
+        # Call Tooling Engine Google Sheets server
+        sheets_url = "http://tooling_engine:8000/execute"
+        
+        # Parse the request to determine the operation
+        request_lower = sheets_request.lower()
+        
+        if "create" in request_lower and "spreadsheet" in request_lower:
+            operation = "create_spreadsheet"
+            title = "New Spreadsheet"  # This would need proper parsing
+            payload = {
+                "tool": operation,
+                "args": {
+                    "title": title,
+                    "user_auth_token": user_id
+                }
+            }
+        elif "update" in request_lower:
+            operation = "update_sheet_data"
+            spreadsheet_id = "example_spreadsheet_id"  # This would need proper parsing
+            data = [["Header1", "Header2"], ["Data1", "Data2"]]  # This would need proper parsing
+            payload = {
+                "tool": operation,
+                "args": {
+                    "spreadsheet_id": spreadsheet_id,
+                    "worksheet_name": "Sheet1",
+                    "data": data,
+                    "user_auth_token": user_id
+                }
+            }
+        elif "get" in request_lower or "read" in request_lower:
+            operation = "get_sheet_data"
+            spreadsheet_id = "example_spreadsheet_id"  # This would need proper parsing
+            payload = {
+                "tool": operation,
+                "args": {
+                    "spreadsheet_id": spreadsheet_id,
+                    "worksheet_name": "Sheet1",
+                    "user_auth_token": user_id
+                }
+            }
+        elif "append" in request_lower:
+            operation = "append_sheet_data"
+            spreadsheet_id = "example_spreadsheet_id"  # This would need proper parsing
+            data = [["New Data1", "New Data2"]]  # This would need proper parsing
+            payload = {
+                "tool": operation,
+                "args": {
+                    "spreadsheet_id": spreadsheet_id,
+                    "worksheet_name": "Sheet1",
+                    "data": data,
+                    "user_auth_token": user_id
+                }
+            }
+        elif "add" in request_lower and "worksheet" in request_lower:
+            operation = "add_worksheet"
+            spreadsheet_id = "example_spreadsheet_id"  # This would need proper parsing
+            worksheet_name = "New Sheet"  # This would need proper parsing
+            payload = {
+                "tool": operation,
+                "args": {
+                    "spreadsheet_id": spreadsheet_id,
+                    "worksheet_name": worksheet_name,
+                    "user_auth_token": user_id
+                }
+            }
+        elif "share" in request_lower:
+            operation = "share_spreadsheet"
+            spreadsheet_id = "example_spreadsheet_id"  # This would need proper parsing
+            email = "example@email.com"  # This would need proper parsing
+            payload = {
+                "tool": operation,
+                "args": {
+                    "spreadsheet_id": spreadsheet_id,
+                    "email": email,
+                    "role": "reader",
+                    "user_auth_token": user_id
+                }
+            }
+        elif "export" in request_lower and "csv" in request_lower:
+            operation = "export_to_csv"
+            spreadsheet_id = "example_spreadsheet_id"  # This would need proper parsing
+            payload = {
+                "tool": operation,
+                "args": {
+                    "spreadsheet_id": spreadsheet_id,
+                    "worksheet_name": "Sheet1",
+                    "format": "csv",
+                    "user_auth_token": user_id
+                }
+            }
+        elif "import" in request_lower and "csv" in request_lower:
+            operation = "import_from_csv"
+            spreadsheet_id = "example_spreadsheet_id"  # This would need proper parsing
+            csv_data = "Header1,Header2\nData1,Data2"  # This would need proper parsing
+            payload = {
+                "tool": operation,
+                "args": {
+                    "spreadsheet_id": spreadsheet_id,
+                    "worksheet_name": "Sheet1",
+                    "csv_data": csv_data,
+                    "user_auth_token": user_id
+                }
+            }
+        else:
+            # Default to getting sheet data
+            operation = "get_sheet_data"
+            spreadsheet_id = "example_spreadsheet_id"  # This would need proper parsing
+            payload = {
+                "tool": operation,
+                "args": {
+                    "spreadsheet_id": spreadsheet_id,
+                    "worksheet_name": "Sheet1",
+                    "user_auth_token": user_id
+                }
+            }
+        
+        async with httpx.AsyncClient(timeout=60) as client:
+            response = await client.post(sheets_url, json=payload)
+            response.raise_for_status()
+            result = response.json()
+        
+        log.info("Google Sheets operation completed", result=result, job_id=job_id)
+        
+        if result.get("status") == "success":
+            success_message = f"✅ **Google Sheets Operation Completed**\n\n{result.get('action', 'Operation')} executed successfully"
+            await async_finalize_job_task(
+                job_id=job_id, user_id=user_id, conversation_id=conversation_id,
+                success=True, result=success_message, original_text=original_text
+            )
+        else:
+            error_message = f"❌ **Google Sheets Operation Failed**\n\n{result.get('error', 'Unknown error occurred')}"
+            await async_finalize_job_task(
+                job_id=job_id, user_id=user_id, conversation_id=conversation_id,
+                success=False, result=error_message, original_text=original_text
+            )
+            
+    except Exception as e:
+        log.error("Google Sheets task failed", error=str(e), job_id=job_id)
+        error_message = f"❌ **Google Sheets Error**\n\n{str(e)}"
+        await async_finalize_job_task(
+            job_id=job_id, user_id=user_id, conversation_id=conversation_id,
+            success=False, result=error_message, original_text=original_text
+        )
+
+
+@app.task(name="google_sheets_task", base=ResilientTask)
+def google_sheets_task(**kwargs) -> None:
+    _run(async_google_sheets_task(**kwargs))
 
 
 @app.task(name="direct_llm_task", base=ResilientTask)

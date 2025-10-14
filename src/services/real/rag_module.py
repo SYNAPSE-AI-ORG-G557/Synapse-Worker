@@ -258,7 +258,7 @@ class OpenAILikeGenerator(LLMGeneratorBase):
 
 class VectorStore:
     """Manages interactions with the PostgreSQL/pgvector database."""
-    def __init__(self, dsn: str, mapping_path: str, pool_min: int, pool_max: int):
+    def __init__(self, dsn: str, mapping_path: str, pool_min: int = 2, pool_max: int = 5):
         self.dsn = dsn
         self.pool_min = pool_min
         self.pool_max = pool_max
@@ -270,9 +270,18 @@ class VectorStore:
         if not self.pool:
             try:
                 self.pool = await asyncpg.create_pool(
-                    dsn=self.dsn, min_size=self.pool_min, max_size=self.pool_max
+                    dsn=self.dsn, 
+                    min_size=self.pool_min, 
+                    max_size=self.pool_max,
+                    command_timeout=30,  # 30 second timeout for commands
+                    server_settings={
+                        'application_name': 'synapse_rag_module',
+                        'tcp_keepalives_idle': '600',
+                        'tcp_keepalives_interval': '30',
+                        'tcp_keepalives_count': '3'
+                    }
                 )
-                logger.info("Database connection pool started.")
+                logger.info(f"Database connection pool started with min={self.pool_min}, max={self.pool_max} connections.")
             except Exception as e:
                 logger.critical(f"Failed to create database connection pool: {e}")
                 raise

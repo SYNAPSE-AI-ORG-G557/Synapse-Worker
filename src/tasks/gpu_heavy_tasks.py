@@ -96,19 +96,21 @@ async def async_save_memory_task(
             embedding=embedding,
         )
     
-    # Send confirmation response to user
-    from src.tasks.cpu_light_tasks import async_finalize_job_task
-    
+    # Send confirmation response to user via task queue
     if custom_confirmation:
         confirmation_message = custom_confirmation
     else:
         confirmation_message = "Got it! I've remembered that for you. 🧠"
     
-    await async_finalize_job_task(
-        job_id_str=job_id,
-        user_id_str=user_id,
-        conversation_id_str=conversation_id,
-        final_response=confirmation_message,
+    # Use send_task to avoid circular dependency
+    celery_app.send_task(
+        "finalize_job_task",
+        kwargs={
+            "job_id_str": job_id,
+            "user_id_str": user_id,
+            "conversation_id_str": conversation_id,
+            "final_response": confirmation_message,
+        },
     )
 
 async def async_perform_ocr_task(
@@ -410,70 +412,7 @@ async def async_synthesize_info_task(
         )
         response_str = final_response_obj.get("text", "I can help with that.")
 
-        # Step 3: ambiguity detection
-        follow_up: Optional[str] = None
-        ambiguity_keywords = [
-            "clarify",
-            "which one",
-            "do you mean",
-            "conflicting",
-            "specify",
-            "more detail",
-            "unclear",
-            "ambiguous",
-            "be more specific",
-            "not sure",
-            "unsure",
-            "don't understand",
-            "what exactly",
-            "what do you mean",
-            "elaborate",
-            "expand",
-            "need more info",
-            "need more information",
-            "need clarification",
-            "could mean",
-            "might mean",
-            "not clear",
-            "vague",
-            "confusing",
-            "hard to tell",
-            "in what sense",
-            "depends on",
-            "multiple options",
-            "different possibilities",
-            "several choices",
-            "which option",
-            "which version",
-            "not certain",
-            "double meaning",
-            "interpretation",
-            "can you repeat",
-            "say again",
-            "rephrase",
-            "explain better",
-            "give context",
-            "what context",
-            "missing info",
-            "need context",
-            "repeat that",
-            "say it differently",
-        ]
-        ambiguity_patterns = [
-            r"\b(can you|could you|please)?\s*(clarify|explain|repeat|rephrase)\b",
-            r"\bnot (clear|sure|certain)\b",
-            r"\b(do you mean|which one|what exactly)\b",
-            r"\b(more|missing) (info|information|details|context)\b",
-            r"\b(vague|ambiguous|unclear)\b",
-        ]
-
-        keyword_hit = any(k in response_str.lower() for k in ambiguity_keywords)
-        regex_hit = any(re.search(p, response_str.lower()) for p in ambiguity_patterns)
-
-        if not is_clarification_request and (keyword_hit or regex_hit):
-            # Preserve model’s phrasing as the clarification question
-            follow_up = response_str
-            response_str = "I need a bit more information to proceed."
+        # No ambiguity detection - always provide direct answers
 
         # Step 4: finalize job using send_task to avoid circular import
         celery_app.send_task(
@@ -483,7 +422,6 @@ async def async_synthesize_info_task(
                 "user_id_str": user_id,
                 "conversation_id_str": conversation_id,
                 "final_response": response_str,
-                "follow_up_prompt": follow_up,
             },
             queue="cpu_light"
         )

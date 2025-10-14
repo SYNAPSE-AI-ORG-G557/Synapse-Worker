@@ -50,7 +50,6 @@ task_queues = (
 # Determine which tasks to include based on worker type
 def get_task_includes():
     base_tasks = [
-        "src.tasks.automation_workflows",
         "src.tasks.agentic_tasks", 
         "src.tasks.user_tasks"
     ]
@@ -84,6 +83,11 @@ app.conf.update(
     task_serializer="json",
     result_serializer="json",
     accept_content=["json"],
+    # Normal time limits for browser automation
+        task_time_limit=None,  # No time limit (for multi-step automation with long delays)
+        task_soft_time_limit=None,  # No soft time limit
+    # Fix Celery 6.0+ deprecation warning
+    broker_connection_retry_on_startup=True,
 )
 app.conf.task_routes = {
     'src.tasks.gpu_heavy_tasks.*': {'queue': 'gpu'},
@@ -92,9 +96,10 @@ app.conf.task_routes = {
 }
 
 # ADD THIS BLOCK to configure Celery Beat
-app.conf.beat_scheduler = 'sqlalchemy_celery_beat.schedulers:DatabaseScheduler'
-app.conf.beat_dburi = str(settings.DATABASE_DSN_SYNC) # Use the new sync connection string
-app.conf.beat_schema = "public"
+# Using default in-memory scheduler for simplicity and reliability
+# app.conf.beat_scheduler = 'sqlalchemy_celery_beat.schedulers:DatabaseScheduler'
+# app.conf.beat_dburi = str(settings.DATABASE_DSN_SYNC) # Use the new sync connection string
+# app.conf.beat_schema = "public"
 app.conf.beat_schedule = {
     'discover-and-dispatch-daily-songs': {
         'task': 'workflows.discover_and_dispatch_daily_songs',

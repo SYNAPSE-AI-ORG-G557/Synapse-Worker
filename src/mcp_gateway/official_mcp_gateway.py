@@ -196,6 +196,49 @@ async def access_web_apps(user_request: str, user_auth_token: Optional[str] = No
         "user_auth_token": user_auth_token
     })
 
+# ===================== New Browser Automation Tools ==================
+@mcp.tool()
+async def play_youtube_video(query: str, wait_time: Optional[int] = 3000) -> Dict[str, Any]:
+    """Play a YouTube video by searching for the query and clicking the first result"""
+    return await http_execute("browser_server", "play_youtube_video", {
+        "query": query,
+        "wait_time": wait_time
+    })
+
+@mcp.tool()
+async def browser_navigate(url: str, wait_time: Optional[int] = 2000) -> Dict[str, Any]:
+    """Navigate to a specific URL with configurable wait time"""
+    return await http_execute("browser_server", "browser_navigate", {
+        "url": url,
+        "wait_time": wait_time
+    })
+
+@mcp.tool()
+async def browser_type(selector: str, text: str, wait_time: Optional[int] = 1000) -> Dict[str, Any]:
+    """Type text into a specific element using CSS selector"""
+    return await http_execute("browser_server", "browser_type", {
+        "selector": selector,
+        "text": text,
+        "wait_time": wait_time
+    })
+
+@mcp.tool()
+async def browser_click(selector: str, wait_time: Optional[int] = 2000, force: Optional[bool] = False) -> Dict[str, Any]:
+    """Click on a specific element using CSS selector"""
+    return await http_execute("browser_server", "browser_click", {
+        "selector": selector,
+        "wait_time": wait_time,
+        "force": force
+    })
+
+@mcp.tool()
+async def jarvis_automation(user_request: str, user_auth_token: Optional[str] = None) -> Dict[str, Any]:
+    """Execute Jarvis automation for complex multi-step tasks"""
+    return await http_execute("jarvis_automation_server", "jarvis_automation", {
+        "user_request": user_request,
+        "user_auth_token": user_auth_token
+    })
+
 @mcp.tool()
 async def set_daily_schedule(time_str: str, message: str, user_id: str = "default", days_of_week: Optional[List[int]] = None) -> Dict[str, Any]:
     return await http_execute("reminder_server", "set_daily_schedule", {
@@ -433,6 +476,11 @@ async def call_tool(tool_name: str, arguments: dict):
         "jarvis_automation": ("jarvis_automation_server", "jarvis_automation"),
         "set_daily_schedule": ("automation_server", "set_daily_schedule"),
         "set_alarm": ("automation_server", "set_alarm"),
+        # New browser automation tools
+        "play_youtube_video": ("browser_server", "play_youtube_video"),
+        "browser_navigate": ("browser_server", "browser_navigate"),
+        "browser_type": ("browser_server", "browser_type"),
+        "browser_click": ("browser_server", "browser_click"),
     }
 
     if tool_name not in server_mapping:
@@ -537,6 +585,11 @@ async def handle_jsonrpc(request: dict):
                     "run_automation": ("automation_server", "run_automation"),
                     "health_check": ("health_check", "health_check"),
                     "health": ("health", "health"),
+                    # New browser automation tools
+                    "play_youtube_video": ("browser_server", "play_youtube_video"),
+                    "browser_navigate": ("browser_server", "browser_navigate"),
+                    "browser_type": ("browser_server", "browser_type"),
+                    "browser_click": ("browser_server", "browser_click"),
                 }
 
                 if tool_name in server_mapping:

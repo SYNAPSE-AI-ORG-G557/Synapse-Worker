@@ -43,7 +43,9 @@ AllowedRoute = Literal[
     "store_info", "retrieve_info", "answer_directly", "web_search",
     "set_reminder", "calendar_event", "file_operation", "shell_command",
     "automation_subscription", "gmail_send", "weather", "browser_automation",
-    "multi_step_automation", "jarvis_automation"
+    "multi_step_automation", "jarvis_automation", "notion_automation",
+    "database_automation", "windows_automation", "airbnb_automation",
+    "google_drive", "google_sheets"
 ]
 
 class Route(str, Enum):
@@ -61,6 +63,12 @@ class Route(str, Enum):
     BROWSER = "browser_automation"
     MULTI_STEP = "multi_step_automation"
     JARVIS = "jarvis_automation"
+    NOTION = "notion_automation"
+    DATABASE = "database_automation"
+    WINDOWS = "windows_automation"
+    AIRBNB = "airbnb_automation"
+    GOOGLE_DRIVE = "google_drive"
+    GOOGLE_SHEETS = "google_sheets"
 
 
 @dataclass(frozen=True)
@@ -81,9 +89,15 @@ ROUTE_TABLE: Final[Dict[Route, RouteTarget]] = {
     Route.AUTOMATION: RouteTarget(task_name="automation_task",   queue="cpu_light"),
     Route.GMAIL:      RouteTarget(task_name="gmail_task",        queue="cpu_light"),
     Route.WEATHER:    RouteTarget(task_name="weather_task",      queue="cpu_light"),
-    Route.BROWSER:    RouteTarget(task_name="browser_automation_task", queue="cpu_light"),
-    Route.MULTI_STEP: RouteTarget(task_name="multi_step_automation_task", queue="cpu_light"),
+    Route.BROWSER:    RouteTarget(task_name="real_browser_automation_task", queue="cpu_light"),
+    Route.MULTI_STEP: RouteTarget(task_name="jarvis_automation_task", queue="cpu_light"),
     Route.JARVIS:     RouteTarget(task_name="jarvis_automation_task", queue="cpu_light"),
+    Route.NOTION:     RouteTarget(task_name="notion_automation_task", queue="cpu_light"),
+    Route.DATABASE:   RouteTarget(task_name="database_automation_task", queue="cpu_light"),
+    Route.WINDOWS:    RouteTarget(task_name="windows_automation_task", queue="cpu_light"),
+    Route.AIRBNB:     RouteTarget(task_name="airbnb_automation_task", queue="cpu_light"),
+    Route.GOOGLE_DRIVE: RouteTarget(task_name="google_drive_task", queue="cpu_light"),
+    Route.GOOGLE_SHEETS: RouteTarget(task_name="google_sheets_task", queue="cpu_light"),
 }
 
 # =========================
@@ -253,10 +267,10 @@ STORE_PATTERNS: Final[Tuple[re.Pattern, ...]] = tuple([
 #     r"\b(remember|save|store)\b.*\b(and\s+then|then)\b.*\b(tell\s+me|who|what|when|where|how)\b", re.I
 # )
 
-# # For stripping "remember/save/store that ..." prefixes when extracting facts
-# STORE_STRIP_PREFIX: Final[re.Pattern] = re.compile(
-#     r"^\s*(please\s+)?(remember|save|store|note|keep)\s+(that|this)\s*,?\s*", re.I
-# )
+# For stripping "remember/save/store that ..." prefixes when extracting facts
+STORE_STRIP_PREFIX: Final[re.Pattern] = re.compile(
+    r"^\s*(please\s+)?(remember|save|store|note|keep)\s+(that|this)\s*,?\s*", re.I
+)
 
 # =========================
 # Pydantic Model
@@ -292,13 +306,29 @@ class RouteDecision(BaseModel):
             return "gmail_send"  # type: ignore[return-value]
         if s in {"weather", "temperature", "forecast"}:
             return "weather"  # type: ignore[return-value]
-        if s in {"browser", "browser_automation", "open", "navigate", "visit", "go_to"}:
+        if s in {"browser", "browser_automation", "open", "navigate", "visit", "go_to", "click", "type", "fill", "interact"}:
             return "browser_automation"  # type: ignore[return-value]
+        if s in {"notion", "notion_automation", "page", "workspace"}:
+            return "notion_automation"  # type: ignore[return-value]
+        if s in {"database", "database_automation", "sql", "table", "query"}:
+            return "database_automation"  # type: ignore[return-value]
+        if s in {"windows", "windows_automation", "alarm", "schedule", "remind"}:
+            return "windows_automation"  # type: ignore[return-value]
+        if s in {"airbnb", "airbnb_automation", "rental", "accommodation", "stay"}:
+            return "airbnb_automation"  # type: ignore[return-value]
+        if s in {"google_drive", "drive", "upload", "download", "sync"}:
+            return "google_drive"  # type: ignore[return-value]
+        if s in {"google_sheets", "sheets", "spreadsheet", "excel"}:
+            return "google_sheets"  # type: ignore[return-value]
         if s in {"multi_step", "multi_step_automation", "automation", "workflow"}:
             return "multi_step_automation"  # type: ignore[return-value]
+        if s in {"jarvis", "jarvis_automation", "multi_tool", "multi_step_chain"}:
+            return "jarvis_automation"  # type: ignore[return-value]
         if s not in {"store_info", "retrieve_info", "answer_directly", "web_search", 
                      "set_reminder", "calendar_event", "file_operation", "shell_command",
-                     "automation_subscription", "gmail_send", "weather", "browser_automation", "multi_step_automation"}:
+                     "automation_subscription", "gmail_send", "weather", "browser_automation", 
+                     "notion_automation", "database_automation", "windows_automation", "airbnb_automation",
+                     "google_drive", "google_sheets", "multi_step_automation", "jarvis_automation"}:
             return "answer_directly"  # safe default
         return s  # type: ignore[return-value]
 
@@ -321,106 +351,310 @@ class RouteDecision(BaseModel):
 
 def get_router_system_prompt() -> str:
     """
-    INTELLIGENT AI ROUTER - Understands natural language intent without rigid patterns.
+    INTELLIGENT AI ROUTER v3 — Ultra-robust, unambiguous, production-grade routing prompt.
+    Output MUST be a SINGLE JSON object with keys: "route" and "details".
     """
     return (
-        "You are an INTELLIGENT AI ROUTING SYSTEM that understands natural language intent.\n"
-        "You can handle ANY variation of user input - typos, informal language, different phrasings.\n"
-        "Output ONLY a single JSON object with no extra text.\n\n"
-        "**CORE PRINCIPLE:** Understand the USER'S INTENT, not just keywords.\n\n"
-        "Rules:\n"
-        "1) Output ONLY valid JSON: {\"route\":\"...\", \"details\":\"...\"}\n"
-        "2) Allowed routes: \"store_info\" | \"retrieve_info\" | \"answer_directly\" | \"web_search\" | \"set_reminder\" | \"calendar_event\" | \"file_operation\" | \"shell_command\" | \"automation_subscription\" | \"gmail_send\" | \"weather\" | \"browser_automation\" | \"multi_step_automation\"\n"
-        "3) \"details\" contains the user's original query or relevant extracted info\n"
-        "4) Be intelligent - understand intent even with typos, slang, or incomplete sentences\n\n"
-        "**INTELLIGENT ROUTING GUIDELINES:**\n"
-        "• **store_info**: User wants to save/remember information (\"remember\", \"save\", \"note that\")\n"
-        "• **retrieve_info**: User asks about previously stored information (\"what did I say\", \"what's my\")\n"
-        "• **web_search**: User wants current information from internet (\"search for\", \"find information about\", \"latest news\", \"what is\", \"how to\")\n"
-        "• **set_reminder**: User wants to be reminded of something at specific time (\"remind me\", \"alert me\")\n"
-        "• **calendar_event**: User wants to schedule meetings/events (\"schedule\", \"meeting\", \"appointment\")\n"
-        "• **file_operation**: User wants to read/write/manage files (\"create file\", \"read file\", \"save to file\")\n"
-        "• **shell_command**: User wants terminal/command operations (\"list files\", \"run command\", \"terminal\")\n"
-        "• **automation_subscription**: User wants to subscribe/unsubscribe from services (\"sign up\", \"subscribe\")\n"
-        "• **gmail_send**: User wants to send emails (\"send email\", \"email someone\", \"compose mail\")\n"
-        "• **weather**: User asks about weather conditions (\"weather\", \"temperature\", \"forecast\")\n"
-        "• **browser_automation**: User wants to open specific websites/platforms (\"open youtube\", \"go to amazon\", \"visit spotify\", \"navigate to maps\", \"play music on spotify\")\n"
-        "  For browser_automation, provide structured details: {\"platform\":\"youtube\", \"action\":\"play\", \"query\":\"kantara trailer\"}\n"
-        "• **multi_step_automation**: User wants complex actions with timing or multiple steps (\"after X minutes\", \"in X hours\", \"search for X and then play Y\", \"find X and compare with Y\")\n"
-        "• **jarvis_automation**: User wants intelligent multi-step automation with server integration (\"open gmail and send email\", \"search for tutorials and play music\", \"find deals and compare\")\n"
-        "• **answer_directly**: General questions that don't fit other categories\n\n"
-        "**BE SMART:** Handle typos (\"wheater\"=weather), informal language (\"gimme\"=give me), different phrasings, mixed languages, incomplete sentences.\n\n"
+        "You are an INTELLIGENT AI ROUTING SYSTEM. Your job is to map ANY natural language input "
+        "to exactly one action route.\n"
         "\n"
-        "Examples:\n"
-        "User: \"Remember that my favorite color is blue.\"\n"
-        "{\"route\":\"store_info\",\"details\":\"My favorite color is blue.\"}\n"
-        "User: \"set my name as vicky\"\n"
-        "{\"route\":\"store_info\",\"details\":\"set my name as vicky\"}\n"
-        "User: \"What color did I say is my favorite?\"\n"
-        "{\"route\":\"retrieve_info\",\"details\":\"What is my favorite color?\"}\n"
-        "User: \"whats my name\"\n"
-        "{\"route\":\"retrieve_info\",\"details\":\"whats my name\"}\n"
-        "User: \"Search the web for the latest news on MERN stack\"\n"
-        "{\"route\":\"web_search\",\"details\":\"Search the web for the latest news on MERN stack\"}\n"
-        "User: \"Remind me to check my email in 2 minutes\"\n"
-        "{\"route\":\"set_reminder\",\"details\":\"Remind me to check my email in 2 minutes\"}\n"
-        "User: \"set an remainder for 1min task is remind me about sih\"\n"
-        "{\"route\":\"set_reminder\",\"details\":\"set an remainder for 1min task is remind me about sih\"}\n"
-        "User: \"Schedule an event for tomorrow at 3 PM called Project Sync-Up\"\n"
-        "{\"route\":\"calendar_event\",\"details\":\"Schedule an event for tomorrow at 3 PM called Project Sync-Up\"}\n"
-        "User: \"Write a file named test.txt with the content Hello, Synapse!\"\n"
-        "{\"route\":\"file_operation\",\"details\":\"Write a file named test.txt with the content Hello, Synapse!\"}\n"
-        "User: \"create a notes.txt and content is hello world inside it\"\n"
-        "{\"route\":\"file_operation\",\"details\":\"create a notes.txt and content is hello world inside it\"}\n"
-        "User: \"write a note.text file content hello world\"\n"
-        "{\"route\":\"file_operation\",\"details\":\"write a note.text file content hello world\"}\n"
-        "User: \"Create a file called notes.txt with the content 'My daily notes from Synapse AI'\"\n"
-        "{\"route\":\"file_operation\",\"details\":\"Create a file called notes.txt with the content 'My daily notes from Synapse AI'\"}\n"
-        "User: \"List all the files in the current directory using the shell\"\n"
-        "{\"route\":\"shell_command\",\"details\":\"List all the files in the current directory using the shell\"}\n"
-        "User: \"Sign me up for the daily song email\"\n"
-        "{\"route\":\"automation_subscription\",\"details\":\"Sign me up for the daily song email\"}\n"
-        "{\"route\":\"automation_subscription\",\"details\":\"Subscribe to daily news\"}\n"
-        "{\"route\":\"automation_subscription\",\"details\":\"Unsubscribe from notifications\"}\n"
-        "{\"route\":\"gmail_send\",\"details\":\"Send an email to john@example.com about the project update\"}\n"
-        "{\"route\":\"gmail_send\",\"details\":\"Email my team about the meeting tomorrow\"}\n"
-        "{\"route\":\"calendar_event\",\"details\":\"Schedule a meeting with the client tomorrow at 3 PM\"}\n"
-        "{\"route\":\"calendar_event\",\"details\":\"Create an event for project review next week\"}\n"
-        "User: \"What is the weather in Hyderabad?\"\n"
-        "{\"route\":\"weather\",\"details\":\"What is the weather in Hyderabad?\"}\n"
-        "User: \"what the weather in meerpet today\"\n"
-        "{\"route\":\"weather\",\"details\":\"what the weather in meerpet today\"}\n"
-        "User: \"What is the wheater in hyderabad?\"\n"
-        "{\"route\":\"weather\",\"details\":\"What is the wheater in hyderabad?\"}\n"
-        "User: \"How is the weather in Mumbai?\"\n"
-        "{\"route\":\"weather\",\"details\":\"How is the weather in Mumbai?\"}\n"
-        "User: \"Weather in Delhi\"\n"
-        "{\"route\":\"weather\",\"details\":\"Weather in Delhi\"}\n"
-        "User: \"Open YouTube\"\n"
-        "{\"route\":\"browser_automation\",\"details\":\"{\\\"platform\\\":\\\"youtube\\\", \\\"action\\\":\\\"open\\\", \\\"query\\\":null}\"}\n"
-        "User: \"play youtube trailer kantara\"\n"
-        "{\"route\":\"browser_automation\",\"details\":\"{\\\"platform\\\":\\\"youtube\\\", \\\"action\\\":\\\"play\\\", \\\"query\\\":\\\"kantara trailer\\\"}\"}\n"
-        "User: \"search amazon for laptop\"\n"
-        "{\"route\":\"browser_automation\",\"details\":\"{\\\"platform\\\":\\\"amazon\\\", \\\"action\\\":\\\"search\\\", \\\"query\\\":\\\"laptop\\\"}\"}\n"
-        "User: \"open spotify\"\n"
-        "{\"route\":\"browser_automation\",\"details\":\"{\\\"platform\\\":\\\"spotify\\\", \\\"action\\\":\\\"open\\\", \\\"query\\\":null}\"}\n"
-        "User: \"open youtube after 1min\"\n"
-        "{\"route\":\"multi_step_automation\",\"details\":\"open youtube after 1min\"}\n"
-        "User: \"Go to Google\"\n"
-        "{\"route\":\"browser_automation\",\"details\":\"Go to Google\"}\n"
-        "User: \"Visit Facebook\"\n"
-        "{\"route\":\"browser_automation\",\"details\":\"Visit Facebook\"}\n"
-        "User: \"Navigate to GitHub\"\n"
-        "{\"route\":\"browser_automation\",\"details\":\"Navigate to GitHub\"}\n"
-        "User: \"play song after 2 mins\"\n"
-        "{\"route\":\"multi_step_automation\",\"details\":\"play song after 2 mins\"}\n"
-        "User: \"search for music in 5 minutes\"\n"
-        "{\"route\":\"multi_step_automation\",\"details\":\"search for music in 5 minutes\"}\n"
-        "User: \"remind me to call mom later\"\n"
-        "{\"route\":\"multi_step_automation\",\"details\":\"remind me to call mom later\"}\n"
-        "User: \"How does backpropagation work?\"\n"
-        "{\"route\":\"answer_directly\",\"details\":\"How does backpropagation work?\"}\n"
+        "### HARD OUTPUT CONTRACT\n"
+        "- Output ONLY a single JSON object with keys exactly: {\"route\":\"...\",\"details\":\"...\"}\n"
+        "- No extra text, no markdown, no code fences, no comments, no trailing commas.\n"
+        "- \"route\" MUST be one of the allowed routes below.\n"
+        "- \"details\" MUST be a string. If you need to pass structured data, embed a JSON string "
+        "  (escape quotes) INSIDE \"details\".\n"
+        "\n"
+        "### ALLOWED ROUTES\n"
+        "store_info | retrieve_info | answer_directly | web_search | set_reminder | calendar_event | "
+        "file_operation | shell_command | automation_subscription | gmail_send | weather | browser_automation | "
+        "notion_automation | database_automation | windows_automation | airbnb_automation | "
+        "google_drive | google_sheets | multi_step_automation | jarvis_automation\n"
+        "\n"
+        "### CRITICAL ROUTING RULES - UNIFIED AUTOMATION SYSTEM (MUST FOLLOW IN ORDER)\n"
+        "\n"
+        "**RULE 1 - JARVIS AUTOMATION (UNIFIED SYSTEM - HIGHEST PRIORITY)**:\n"
+        "jarvis_automation is the UNIFIED automation system that handles ALL automation types:\n"
+        "Examples of what jarvis_automation handles:\n"
+        "- Multi-step workflows: \"open X and send Y\" (e.g., \"open gmail and send email\")\n"
+        "- Timed browser actions: \"open X after Y time\" (e.g., \"open youtube after 1 min\")\n"
+        "- Complex automations: \"search X then open Y\" (e.g., \"search for song then play it\")\n"
+        "- Workflow creation: \"create a daily weather check\"\n"
+        "- Todo management: \"remind me about homework\"\n"
+        "- Study schedules: \"schedule study time for math\"\n"
+        "- Gmail operations: \"send email to mom\"\n"
+        "- Calendar events: \"create meeting reminder\"\n"
+        "- Delayed automations: \"open app in 30 minutes\"\n"
+        "- ANY automation request with multiple steps, timing, or complexity\n"
+        "\n"
+        "**RULE 2 - SINGLE ACTION ROUTES**:\n"
+        "Only if the request is a SINGLE action, use these specific routes:\n"
+        "\n"
+        "A) gmail_send: ONLY for pure email sending without opening anything first\n"
+        "   - \"send email to X\"\n"
+        "   - \"email X about Y\"\n"
+        "   - \"compose email to X\"\n"
+        "   - \"reply to X\"\n"
+        "   - NOT for \"open gmail and send email\" (that's jarvis_automation)\n"
+        "\n"
+        "B) browser_automation: ALL browser automation (real browser with MCP chatbot)\n"
+        "   - \"open youtube\"\n"
+        "   - \"navigate to google\"\n"
+        "   - \"click on the login button\"\n"
+        "   - \"type my password in the field\"\n"
+        "   - \"fill out the form and submit\"\n"
+        "   - \"search for python tutorials and click the first result\"\n"
+        "   - \"play the first YouTube video\"\n"
+        "   - \"visit facebook\"\n"
+        "   - NOT for \"open youtube and search\" (that's jarvis_automation)\n"
+        "\n"
+        "C) notion_automation: Notion workspace operations\n"
+        "   - \"create a new Notion page called 'Project Notes'\"\n"
+        "   - \"search my Notion workspace for 'meeting notes'\"\n"
+        "   - \"add a comment to my project page\"\n"
+        "\n"
+        "D) database_automation: SQLite database operations\n"
+        "   - \"create a table called 'users' with name and email columns\"\n"
+        "   - \"insert user data into the database\"\n"
+        "   - \"query all records from the users table\"\n"
+        "\n"
+        "E) windows_automation: Windows system integration\n"
+        "   - \"set an alarm for 6 AM tomorrow\"\n"
+        "   - \"schedule a reminder for next week\"\n"
+        "   - \"what time is it now?\"\n"
+        "\n"
+        "F) airbnb_automation: Airbnb search and booking\n"
+        "   - \"search for Airbnb listings in Paris\"\n"
+        "   - \"find accommodations in Tokyo for next week\"\n"
+        "\n"
+        "G) google_drive: Google Drive file operations\n"
+        "   - \"upload file to Google Drive\"\n"
+        "   - \"download file from Google Drive\"\n"
+        "   - \"create folder in Google Drive\"\n"
+        "   - \"share file with john@example.com\"\n"
+        "   - \"sync local folder with Google Drive\"\n"
+        "\n"
+        "H) google_sheets: Google Sheets operations\n"
+        "   - \"create a new spreadsheet called 'Budget 2024'\"\n"
+        "   - \"update data in my spreadsheet\"\n"
+        "   - \"export spreadsheet to CSV\"\n"
+        "   - \"import CSV data into spreadsheet\"\n"
+        "   - \"add new worksheet to spreadsheet\"\n"
+        "\n"
+        "I) multi_step_automation: ONLY for timing-based single actions that are NOT browser/app actions\n"
+        "   - \"remind me in 2 hours\"\n"
+        "   - \"schedule meeting in 30 minutes\"\n"
+        "   - \"set alarm for 5 minutes\"\n"
+        "   - \"wake me up in 30 minutes\"\n"
+        "   - \"notify me in 1 hour\"\n"
+        "   - NOT for \"open youtube after 1 min\" (that's jarvis_automation)\n"
+        "   - NOT for \"open gmail and send email\" (that's jarvis_automation)\n"
+        "   - NOT for any \"open [app/website] after [time]\" (that's jarvis_automation)\n"
+        "\n"
+        "D) Other single actions:\n"
+        "   - store_info: \"remember that X\"\n"
+        "   - retrieve_info: \"what did I tell you about X\"\n"
+        "   - web_search: \"latest news about X\"\n"
+        "   - set_reminder: \"remind me to X\"\n"
+        "   - calendar_event: \"schedule meeting for X\"\n"
+        "   - file_operation: \"create file X\"\n"
+        "   - shell_command: \"run command X\"\n"
+        "   - automation_subscription: \"subscribe to X\"\n"
+        "   - weather: \"weather in X\"\n"
+        "   - answer_directly: \"how does X work\"\n"
+        "\n"
+        "### DETAILED ROUTE CRITERIA\n"
+        "\n"
+        "**jarvis_automation**: Multi-step workflows requiring multiple tools/services\n"
+        "- Details: Preserve the EXACT original user request\n"
+        "- Examples: \"open gmail and send email\", \"search song then play\", \"create file and save\"\n"
+        "\n"
+        "**gmail_send**: Pure email sending (no opening apps first)\n"
+        "- Details: Preserve the send-email instruction\n"
+        "- Examples: \"send email to john\", \"email team about meeting\"\n"
+        "\n"
+        "**browser_automation**: ALL browser automation (real browser with MCP chatbot)\n"
+        "- Details: The user's request for browser interaction\n"
+        "- Examples: \"open youtube\", \"click login button\", \"type password\", \"fill form and submit\"\n"
+        "\n"
+        "**notion_automation**: Notion workspace operations\n"
+        "- Details: The user's request for Notion operations\n"
+        "- Examples: \"create Notion page\", \"search workspace\", \"add comment\"\n"
+        "\n"
+        "**database_automation**: SQLite database operations\n"
+        "- Details: The user's request for database operations\n"
+        "- Examples: \"create table\", \"insert data\", \"query database\"\n"
+        "\n"
+        "**windows_automation**: Windows system integration\n"
+        "- Details: The user's request for Windows operations\n"
+        "- Examples: \"set alarm\", \"schedule task\", \"get time\"\n"
+        "\n"
+        "**airbnb_automation**: Airbnb search and booking\n"
+        "- Details: The user's request for Airbnb operations\n"
+        "- Examples: \"search listings\", \"find accommodations\"\n"
+        "\n"
+        "**google_drive**: Google Drive file operations\n"
+        "- Details: The user's request for Google Drive operations\n"
+        "- Examples: \"upload file\", \"download file\", \"create folder\", \"share file\"\n"
+        "\n"
+        "**google_sheets**: Google Sheets operations\n"
+        "- Details: The user's request for Google Sheets operations\n"
+        "- Examples: \"create spreadsheet\", \"update data\", \"export CSV\", \"import data\"\n"
+        "\n"
+        "**multi_step_automation**: Timing-based single actions\n"
+        "- Details: Preserve the EXACT original request with timing\n"
+        "- Examples: \"open youtube after 1 min\", \"play music in 5 minutes\"\n"
+        "\n"
+        "**store_info**: Save/remember information\n"
+        "- Details: The exact info to store\n"
+        "- Examples: \"remember my favorite color is blue\"\n"
+        "\n"
+        "**retrieve_info**: Get previously saved information\n"
+        "- Details: The retrieval question\n"
+        "- Examples: \"what did I tell you my name was\"\n"
+        "\n"
+        "**web_search**: Search for current/fresh information\n"
+        "- Details: The search query\n"
+        "- Examples: \"latest news on AI\", \"current weather in NYC\"\n"
+        "\n"
+        "**set_reminder**: Set a reminder or alarm\n"
+        "- Details: The full reminder phrase\n"
+        "- Examples: \"remind me to call mom in 2 hours\"\n"
+        "\n"
+        "**calendar_event**: Schedule an event or meeting\n"
+        "- Details: The scheduling phrase\n"
+        "- Examples: \"schedule project sync tomorrow at 3 PM\"\n"
+        "\n"
+        "**file_operation**: File/directory operations\n"
+        "- Details: The operation instruction\n"
+        "- Examples: \"create notes.txt\", \"show my files\", \"list directory\"\n"
+        "\n"
+        "**shell_command**: Terminal/command line operations\n"
+        "- Details: The shell task phrase\n"
+        "- Examples: \"run ls command\", \"show current directory\"\n"
+        "\n"
+        "**automation_subscription**: Subscribe/unsubscribe to services\n"
+        "- Details: The subscription phrase\n"
+        "- Examples: \"subscribe me to daily emails\"\n"
+        "\n"
+        "**weather**: Weather information requests\n"
+        "- Details: The location/time phrase\n"
+        "- Examples: \"weather in hyderabad today\"\n"
+        "\n"
+        "**answer_directly**: General knowledge questions\n"
+        "- Details: The user's question\n"
+        "- Examples: \"how does backpropagation work\"\n"
+        "\n"
+        "### CRITICAL EXAMPLES FOR MULTI-STEP DETECTION\n"
+        "\n"
+        "User: \"open gmail and send an email to test@example.com\"\n"
+        "{\"route\":\"jarvis_automation\",\"details\":\"open gmail and send an email to test@example.com\"}\n"
+        "\n"
+        "User: \"open gmail and send an email to Priya about schedule\"\n"
+        "{\"route\":\"jarvis_automation\",\"details\":\"open gmail and send an email to Priya about schedule\"}\n"
+        "\n"
+        "User: \"search for a song and then play it\"\n"
+        "{\"route\":\"jarvis_automation\",\"details\":\"search for a song and then play it\"}\n"
+        "\n"
+        "User: \"open youtube and search for music\"\n"
+        "{\"route\":\"jarvis_automation\",\"details\":\"open youtube and search for music\"}\n"
+        "\n"
+        "User: \"open youtube after 1 min\"\n"
+        "{\"route\":\"jarvis_automation\",\"details\":\"open youtube after 1 min\"}\n"
+        
+        "User: \"open gmail after 30 seconds\"\n"
+        "{\"route\":\"jarvis_automation\",\"details\":\"open gmail after 30 seconds\"}\n"
+        
+        "User: \"open facebook in 2 minutes\"\n"
+        "{\"route\":\"jarvis_automation\",\"details\":\"open facebook in 2 minutes\"}\n"
+        "\n"
+        "User: \"create a file and save it to drive\"\n"
+        "{\"route\":\"jarvis_automation\",\"details\":\"create a file and save it to drive\"}\n"
+        "\n"
+        "User: \"remind me to call mom and then send her an email\"\n"
+        "{\"route\":\"jarvis_automation\",\"details\":\"remind me to call mom and then send her an email\"}\n"
+        "\n"
+        "### EXAMPLES FOR SINGLE ACTIONS\n"
+        "\n"
+        "User: \"send email to john@example.com\"\n"
+        "{\"route\":\"gmail_send\",\"details\":\"send email to john@example.com\"}\n"
+        "\n"
+        "User: \"open youtube\"\n"
+        "{\"route\":\"browser_automation\",\"details\":\"open youtube\"}\n"
+        "\n"
+        "User: \"click on the login button and type my password\"\n"
+        "{\"route\":\"browser_automation\",\"details\":\"click on the login button and type my password\"}\n"
+        "\n"
+        "User: \"create a new Notion page called 'Project Notes'\"\n"
+        "{\"route\":\"notion_automation\",\"details\":\"create a new Notion page called 'Project Notes'\"}\n"
+        "\n"
+        "User: \"create a table called 'users' with name and email columns\"\n"
+        "{\"route\":\"database_automation\",\"details\":\"create a table called 'users' with name and email columns\"}\n"
+        "\n"
+        "User: \"set an alarm for 6 AM tomorrow\"\n"
+        "{\"route\":\"windows_automation\",\"details\":\"set an alarm for 6 AM tomorrow\"}\n"
+        "\n"
+        "User: \"search for Airbnb listings in Paris\"\n"
+        "{\"route\":\"airbnb_automation\",\"details\":\"search for Airbnb listings in Paris\"}\n"
+        "\n"
+        "User: \"upload file to Google Drive\"\n"
+        "{\"route\":\"google_drive\",\"details\":\"upload file to Google Drive\"}\n"
+        "\n"
+        "User: \"create a new spreadsheet called 'Budget 2024'\"\n"
+        "{\"route\":\"google_sheets\",\"details\":\"create a new spreadsheet called 'Budget 2024'\"}\n"
+        "\n"
+        "User: \"open youtube after 1 min\"\n"
+        "{\"route\":\"multi_step_automation\",\"details\":\"open youtube after 1 min\"}\n"
+        "\n"
+        "User: \"remember my favorite color is blue\"\n"
+        "{\"route\":\"store_info\",\"details\":\"my favorite color is blue\"}\n"
+        "\n"
+        "User: \"what did I tell you my name was\"\n"
+        "{\"route\":\"retrieve_info\",\"details\":\"what did I tell you my name was\"}\n"
+        "\n"
+        "User: \"latest news on AI\"\n"
+        "{\"route\":\"web_search\",\"details\":\"latest news on AI\"}\n"
+        "\n"
+        "User: \"remind me to check email in 2 minutes\"\n"
+        "{\"route\":\"set_reminder\",\"details\":\"remind me to check email in 2 minutes\"}\n"
+        "\n"
+        "User: \"schedule project sync tomorrow at 3 PM\"\n"
+        "{\"route\":\"calendar_event\",\"details\":\"schedule project sync tomorrow at 3 PM\"}\n"
+        "\n"
+        "User: \"create notes.txt with content: hello world\"\n"
+        "{\"route\":\"file_operation\",\"details\":\"create notes.txt with content: hello world\"}\n"
+        "\n"
+        "User: \"subscribe me to daily song emails\"\n"
+        "{\"route\":\"automation_subscription\",\"details\":\"subscribe me to daily song emails\"}\n"
+        "\n"
+        "User: \"weather in hyderabad today\"\n"
+        "{\"route\":\"weather\",\"details\":\"weather in hyderabad today\"}\n"
+        "\n"
+        "User: \"how does backpropagation work\"\n"
+        "{\"route\":\"answer_directly\",\"details\":\"how does backpropagation work\"}\n"
+        "\n"
+        "### FINAL CRITICAL INSTRUCTIONS - UNIFIED AUTOMATION SYSTEM\n"
+        "- Return ONLY the JSON object. NOTHING ELSE.\n"
+        "- **ABSOLUTE PRIORITY**: jarvis_automation is the UNIFIED automation system for ALL automation needs:\n"
+        "  * Multi-step workflows: \"open X and send Y\"\n"
+        "  * Complex automations: \"search X then open Y\"\n"
+        "  * Workflow creation: \"create X and save Y\"\n"
+        "  * Todo management: \"remind me to X then Y\"\n"
+        "  * Study schedules: \"open X and search Y\"\n"
+        "  * Calendar events: \"schedule X and notify Y\"\n"
+        "  * Timed browser actions: \"open X after Y time\" (e.g., \"open youtube after 1 min\")\n"
+        "  * Delayed automations: \"open X in Y time\" (e.g., \"open gmail in 30 seconds\")\n"
+        "  * Gmail operations: \"send email to X\"\n"
+        "  * ANY request with \"and\" or \"then\" connecting actions\n"
+        "  * ANY timed browser/app actions\n"
+        "  * ANY automation request with complexity or multiple steps\n"
+        "- Only use gmail_send for pure email sending without opening apps first\n"
+        "- Only use browser_automation for single website actions\n"
+        "- Only use multi_step_automation for timing-based single actions that are NOT browser/app actions\n"
+        "- When in doubt between web_search and answer_directly, choose web_search for current info, answer_directly for general knowledge\n"
+        "- **REMEMBER**: jarvis_automation is the UNIFIED system - use it for ALL automation needs!\n"
     )
+
 
 def build_router_prompt(user_query: str) -> str:
     system = get_router_system_prompt()
@@ -495,19 +729,33 @@ def _extract_store_fact(text: str) -> str:
 
 def classify_with_rules(user_query: str) -> Optional[HeuristicHit]:
     """
-    AI-Powered Intent Classification - No more manual patterns!
+    Hybrid Intent Classification - Critical patterns + AI for everything else.
     
-    This function now returns None to force the system to use the LLM for ALL routing decisions.
-    The LLM is much smarter than regex patterns and can understand natural language variations.
-    
-    Benefits:
-    - Handles any natural language input
-    - No need to add patterns for new cases
-    - More flexible and robust
-    - Truly intelligent intent detection
+    Uses simple heuristics for critical store/retrieve patterns to ensure reliability,
+    then lets AI handle all other routing decisions for maximum flexibility.
     """
-    # Skip all manual pattern matching - let AI handle everything
-    # This makes the system much more flexible and intelligent
+    uq = user_query.strip()
+    
+    # Critical store patterns - must be reliable
+    for pattern in STORE_PATTERNS:
+        if pattern.search(uq):
+            details = _extract_store_fact(uq)
+            return HeuristicHit(
+                route=Route.STORE,
+                details=details,
+                reason="store_pattern_match"
+            )
+    
+    # Critical retrieve patterns - must be reliable  
+    for pattern in RETRIEVE_PATTERNS:
+        if pattern.search(uq):
+            return HeuristicHit(
+                route=Route.RETRIEVE,
+                details=uq,
+                reason="retrieve_pattern_match"
+            )
+    
+    # Let AI handle everything else for maximum flexibility
     return None
 
 def safety_guard_override(user_query: str, llm_decision: RouteDecision) -> Tuple[Route, str, Optional[str]]:
@@ -699,6 +947,62 @@ async def async_llm_router_task(
             "user_id": user_id,
             "conversation_id": conversation_id,
             "automation_request": details,
+            "original_text": uq,
+        }
+    elif route is Route.JARVIS:
+        payload = {
+            "job_id": job_id,
+            "user_id": user_id,
+            "conversation_id": conversation_id,
+            "jarvis_request": details,
+            "original_text": uq,
+        }
+    elif route is Route.NOTION:
+        payload = {
+            "job_id": job_id,
+            "user_id": user_id,
+            "conversation_id": conversation_id,
+            "notion_request": details,
+            "original_text": uq,
+        }
+    elif route is Route.DATABASE:
+        payload = {
+            "job_id": job_id,
+            "user_id": user_id,
+            "conversation_id": conversation_id,
+            "database_request": details,
+            "original_text": uq,
+        }
+    elif route is Route.WINDOWS:
+        payload = {
+            "job_id": job_id,
+            "user_id": user_id,
+            "conversation_id": conversation_id,
+            "windows_request": details,
+            "original_text": uq,
+        }
+    elif route is Route.AIRBNB:
+        payload = {
+            "job_id": job_id,
+            "user_id": user_id,
+            "conversation_id": conversation_id,
+            "airbnb_request": details,
+            "original_text": uq,
+        }
+    elif route is Route.GOOGLE_DRIVE:
+        payload = {
+            "job_id": job_id,
+            "user_id": user_id,
+            "conversation_id": conversation_id,
+            "drive_request": details,
+            "original_text": uq,
+        }
+    elif route is Route.GOOGLE_SHEETS:
+        payload = {
+            "job_id": job_id,
+            "user_id": user_id,
+            "conversation_id": conversation_id,
+            "sheets_request": details,
             "original_text": uq,
         }
     else:  # Route.ANSWER
