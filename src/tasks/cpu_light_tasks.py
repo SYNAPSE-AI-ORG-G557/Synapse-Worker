@@ -1380,7 +1380,7 @@ async def async_real_browser_automation_task(
     
     try:
         # Call the local MCP bridge service with auto-detection
-        bridge_url = "http://localhost:8001/automation/real-browser"
+        bridge_url = "http://host.docker.internal:8015/automation/real-browser"
         payload = {
             "user_request": browser_request,
             "user_id": user_id,
@@ -1402,64 +1402,52 @@ async def async_real_browser_automation_task(
                 automation_type = result.get('automation_type', 'automation')
                 success_message = f"✅ **{automation_type.title()} Automation Completed**\n\n{automation_result.get('message', 'Automation executed successfully')}"
                 await async_finalize_job_task(
-                    job_id=job_id,
-                    user_id=user_id,
-                    conversation_id=conversation_id,
-                    success=True,
-                    result=success_message,
-                    original_text=original_text
+                    str(job_id),
+                    str(user_id),
+                    str(conversation_id) if conversation_id else None,
+                    success_message
                 )
             else:
                 error_message = f"❌ **MCP Automation Failed**\n\n{automation_result.get('error', 'Unknown error occurred')}"
                 await async_finalize_job_task(
-                    job_id=job_id,
-                    user_id=user_id,
-                    conversation_id=conversation_id,
-                    success=False,
-                    result=error_message,
-                    original_text=original_text
+                    str(job_id),
+                    str(user_id),
+                    str(conversation_id) if conversation_id else None,
+                    error_message
                 )
         else:
             error_message = f"❌ **MCP Bridge Error**\n\n{result.get('detail', 'Bridge service error')}"
             await async_finalize_job_task(
-                job_id=job_id,
-                user_id=user_id,
-                conversation_id=conversation_id,
-                success=False,
-                result=error_message,
-                original_text=original_text
+                str(job_id),
+                str(user_id),
+                str(conversation_id) if conversation_id else None,
+                error_message
             )
             
     except httpx.TimeoutException:
         error_message = "❌ **MCP Automation Timeout**\n\nMCP bridge service did not respond within 60 seconds. Please try again."
         await async_finalize_job_task(
-            job_id=job_id,
-            user_id=user_id,
-            conversation_id=conversation_id,
-            success=False,
-            result=error_message,
-            original_text=original_text
+            str(job_id),
+            str(user_id),
+            str(conversation_id) if conversation_id else None,
+            error_message
         )
     except httpx.ConnectError:
-        error_message = "❌ **MCP Bridge Connection Error**\n\nCannot connect to MCP bridge service on localhost:8001. Please ensure the bridge service is running."
+        error_message = "❌ **MCP Bridge Connection Error**\n\nCannot connect to MCP bridge service on host.docker.internal:8015. Please ensure the bridge service is running on the host machine."
         await async_finalize_job_task(
-            job_id=job_id,
-            user_id=user_id,
-            conversation_id=conversation_id,
-            success=False,
-            result=error_message,
-            original_text=original_text
+            str(job_id),
+            str(user_id),
+            str(conversation_id) if conversation_id else None,
+            error_message
         )
     except Exception as e:
         log.error("MCP automation task failed", error=str(e), job_id=job_id)
         error_message = f"❌ **MCP Automation Error**\n\n{str(e)}"
         await async_finalize_job_task(
-            job_id=job_id,
-            user_id=user_id,
-            conversation_id=conversation_id,
-            success=False,
-            result=error_message,
-            original_text=original_text
+            str(job_id),
+            str(user_id),
+            str(conversation_id) if conversation_id else None,
+            error_message
         )
 
 
