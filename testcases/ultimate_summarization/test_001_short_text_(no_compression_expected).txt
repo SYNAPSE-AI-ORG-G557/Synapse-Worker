@@ -1,0 +1,19 @@
+TEST 001: Short Text (No Compression Expected)
+============================================================
+
+Configuration: default
+Original Words: 37
+Summary Words: 37
+Compression Ratio: 0.0%
+Processing Time: 0.000s
+Test Result: ✅ PASS: Short text returned unchanged
+
+----------------------------------------
+ORIGINAL TEXT:
+----------------------------------------
+Artificial intelligence is transforming industries worldwide. Machine learning algorithms enable computers to learn from data without explicit programming. This technology powers everything from recommendation systems to medical diagnostics. AI has become an essential tool for modern businesses.
+
+----------------------------------------
+SUMMARY/RESULT:
+----------------------------------------
+Artificial intelligence is transforming industries worldwide. Machine learning algorithms enable computers to learn from data without explicit programming. This technology powers everything from recommendation systems to medical diagnostics. AI has become an essential tool for modern businesses.

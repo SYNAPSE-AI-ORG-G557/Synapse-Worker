@@ -1,0 +1,20 @@
+TEST 009: Very Short Sentences
+============================================================
+
+Configuration: default
+Original Words: 32
+Summary Words: 32
+Compression Ratio: 0.0%
+Processing Time: 0.000s
+Test Result: ✅ PASS: Short sentences handled and extractive
+Extractive Check: ✅ PASS
+
+----------------------------------------
+ORIGINAL TEXT:
+----------------------------------------
+AI is growing. Machine learning works. Deep learning is powerful. Neural networks are complex. Data is important. Algorithms matter. Computing is fast. Innovation continues. Research progresses. Technology advances. Applications expand. Solutions emerge.
+
+----------------------------------------
+SUMMARY/RESULT:
+----------------------------------------
+AI is growing. Machine learning works. Deep learning is powerful. Neural networks are complex. Data is important. Algorithms matter. Computing is fast. Innovation continues. Research progresses. Technology advances. Applications expand. Solutions emerge.

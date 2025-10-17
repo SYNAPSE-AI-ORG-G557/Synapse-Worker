@@ -1,0 +1,68 @@
+{
+  "test_session": {
+    "timestamp": "20250818_175435",
+    "total_tests": 8,
+    "passed": 4,
+    "failed": 4,
+    "start_time": 1755539675.9473803,
+    "end_time": 1755540060.965273
+  },
+  "test_cases": [
+    {
+      "test_name": "test_basic_analysis",
+      "status": "FAILED",
+      "duration": 167.03151631355286,
+      "error": "",
+      "details": {}
+    },
+    {
+      "test_name": "test_input_validation",
+      "status": "PASSED",
+      "duration": 0.0005476474761962891,
+      "error": null,
+      "details": {}
+    },
+    {
+      "test_name": "test_batch_processing",
+      "status": "PASSED",
+      "duration": 23.38449239730835,
+      "error": null,
+      "details": {}
+    },
+    {
+      "test_name": "test_caching_behavior",
+      "status": "PASSED",
+      "duration": 4.223798751831055,
+      "error": null,
+      "details": {}
+    },
+    {
+      "test_name": "test_health_monitoring",
+      "status": "FAILED",
+      "duration": 194.6465995311737,
+      "error": "",
+      "details": {}
+    },
+    {
+      "test_name": "test_concurrent_requests",
+      "status": "PASSED",
+      "duration": 65.94469785690308,
+      "error": null,
+      "details": {}
+    },
+    {
+      "test_name": "test_accuracy_benchmarks",
+      "status": "FAILED",
+      "duration": 315.01287388801575,
+      "error": "Accuracy (60.00%) is below the 70% threshold.",
+      "details": {}
+    },
+    {
+      "test_name": "test_robustness_and_coverage",
+      "status": "FAILED",
+      "duration": 385.0169486999512,
+      "error": "Overall accuracy below threshold: 31.2%",
+      "details": {}
+    }
+  ]
+}

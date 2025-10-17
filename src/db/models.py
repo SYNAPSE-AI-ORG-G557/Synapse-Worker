@@ -54,7 +54,7 @@ class User(Base):
     conversations: Mapped[List["Conversation"]] = relationship(back_populates="user", cascade="all, delete-orphan")
     memory_entities: Mapped[List["MemoryEntity"]] = relationship(back_populates="user", cascade="all, delete-orphan")
     api_calls: Mapped[List["ApiCall"]] = relationship(back_populates="user", cascade="all, delete-orphan")
-
+    processing_jobs: Mapped[List["ProcessingJob"]] = relationship(cascade="all, delete-orphan")
 
 class Session(Base):
     __tablename__ = "sessions"
@@ -237,6 +237,7 @@ class ProcessingJob(Base):
     __tablename__ = "processing_jobs"
 
     uuid: Mapped[uuid_lib.UUID] = mapped_column(SA_UUID(as_uuid=True), primary_key=True, default=uuid_lib.uuid4)
+    user_id: Mapped[Optional[uuid_lib.UUID]] = mapped_column(ForeignKey("users.uuid"), nullable=True)
     job_type: Mapped[str] = mapped_column(String, nullable=False)
     status: Mapped[str] = mapped_column(String, default="pending", index=True, nullable=False)
 

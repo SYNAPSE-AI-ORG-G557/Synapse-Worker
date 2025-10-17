@@ -1,0 +1,98 @@
+============================================================
+NLU PIPELINE TEST REPORT
+============================================================
+Test Session: 20250818_131227
+Duration: 2.15 seconds
+Total Tests: 24
+Passed: 18
+Failed: 6
+Success Rate: 75.0%
+
+TEST CASE DETAILS:
+------------------------------------------------------------
+
+test_basic_analysis: FAILED
+  Duration: 0.000s
+  Error: Intent not detected
+
+test_input_validation: PASSED
+  Duration: 0.000s
+  Details: {'validation_scenarios': 9}
+
+test_input_validation: PASSED
+  Duration: 0.001s
+
+test_batch_processing: FAILED
+  Duration: 0.002s
+  Error: Batch success rate too low: 0.0%
+
+test_performance_metrics: PASSED
+  Duration: 0.000s
+  Details: {'pattern_results': {'burst': {'duration': 0.003304004669189453, 'throughput': 3026.630105354308, 'success_rate': 0.0}, 'sustained': {'duration': 0.004172086715698242, 'throughput': 4793.7642150980055, 'success_rate': 0.0}, 'mixed_length': {'duration': 0.003235340118408203, 'throughput': 4636.297715549005, 'success_rate': 0.0}}, 'metrics_delta': {'requests_processed': 45, 'success_increase': 45}}
+
+test_performance_metrics: PASSED
+  Duration: 0.011s
+
+test_caching_behavior: FAILED
+  Duration: 0.000s
+
+test_health_monitoring: FAILED
+  Duration: 0.000s
+  Error: 'str' object has no attribute 'get'
+
+test_configuration_changes: PASSED
+  Duration: 0.000s
+  Details: {'configuration_tests': [{'test': 'parallel_vs_sequential', 'sequential_time': 0.00011587142944335938, 'parallel_time': 8.678436279296875e-05, 'speedup': 1.335164835164835}, {'test': 'worker_scaling', 'results': [{'workers': 1, 'duration': 0.0019664764404296875, 'throughput': 4068.1901066925316}, {'workers': 2, 'duration': 0.002470731735229492, 'throughput': 3237.907169738493}, {'workers': 4, 'duration': 0.002422332763671875, 'throughput': 3302.6015748031496}, {'workers': 8, 'duration': 0.0023691654205322266, 'throughput': 3376.7165140384423}]}]}
+
+test_configuration_changes: PASSED
+  Duration: 0.010s
+
+test_error_handling: PASSED
+  Duration: 0.000s
+  Details: {'error_scenarios': [{'scenario': 'empty_input', 'input': '', 'status': 'failed', 'handled_gracefully': True}, {'scenario': 'null_input', 'input': 'None', 'status': 'failed', 'handled_gracefully': True}, {'scenario': 'excessive_length', 'input': 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'status': 'failed', 'handled_gracefully': True}, {'scenario': 'binary_data', 'input': '\x00\x01\x02', 'status': 'partial_success', 'handled_gracefully': False}], 'recovery_successful': False}
+
+test_error_handling: PASSED
+  Duration: 0.000s
+
+test_concurrent_requests: FAILED
+  Duration: 0.002s
+  Error: Concurrent requests failed at level 5
+
+test_edge_cases: PASSED
+  Duration: 0.000s
+  Details: {'edge_cases': [{'case_type': 'multilingual', 'input': 'Mixed: English 中文 العربية русский', 'status': 'partial_success', 'success': True, 'processing_time': 0}, {'case_type': 'special_characters', 'input': '@#$%^&*()_+{}[]|\\;:\'",.<>/?', 'status': 'partial_success', 'success': True, 'processing_time': 0}, {'case_type': 'numeric_only', 'input': '1234567890', 'status': 'partial_success', 'success': True, 'processing_time': 0}, {'case_type': 'html_content', 'input': '<html><body>HTML <b>content</b></body></html>', 'status': 'partial_success', 'success': True, 'processing_time': 0}, {'case_type': 'irregular_spacing', 'input': '   spaced   out   text   ', 'status': 'partial_success', 'success': True, 'processing_time': 0}, {'case_type': 'all_uppercase', 'input': 'UPPERCASE SHOUTING TEXT', 'status': 'partial_success', 'success': True, 'processing_time': 0}, {'case_type': 'all_lowercase', 'input': 'lowercase whisper text', 'status': 'partial_success', 'success': True, 'processing_time': 0}, {'case_type': 'mixed_case', 'input': 'MiXeD cAsE tExT', 'status': 'partial_success', 'success': True, 'processing_time': 0}, {'case_type': 'repeated_words', 'input': 'Repeated word word word repeated', 'status': 'partial_success', 'success': True, 'processing_time': 0}, {'case_type': 'structured_data', 'input': 'Email: test@example.com, URL: https://test.com', 'status': 'partial_success', 'success': True, 'processing_time': 0}], 'success_rate': 100.0, 'total_cases': 10}
+
+test_edge_cases: PASSED
+  Duration: 0.001s
+
+test_accuracy_benchmarks: PASSED
+  Duration: 0.000s
+  Details: {'accuracy_results': {'sentiment': {'correct': 0, 'total': 3}, 'emotion': {'correct': 0, 'total': 2}, 'intent': {'correct': 0, 'total': 4}, 'entities': {'correct': 0, 'total': 0}}, 'accuracy_percentages': {'sentiment': 0.0, 'emotion': 0.0, 'intent': 0.0, 'entities': 0}, 'overall_accuracy': 0.0, 'detailed_results': [{'text': 'I absolutely love this new smartphone! The camera quality is amazing.', 'predictions': {'sentiment': 'unknown', 'emotion': 'unknown', 'intent': 'unknown'}, 'expected': {'sentiment': 'positive', 'emotion': 'joy', 'intent': 'review'}, 'matches': {'sentiment': False, 'emotion': False, 'intent': False}}, {'text': "I'm really frustrated with this service. The customer support is terrible.", 'predictions': {'sentiment': 'unknown', 'emotion': 'unknown', 'intent': 'unknown'}, 'expected': {'sentiment': 'negative', 'emotion': 'anger', 'intent': 'complaint'}, 'matches': {'sentiment': False, 'emotion': False, 'intent': False}}, {'text': 'Can you please help me reset my password for the online banking?', 'predictions': {'sentiment': 'unknown', 'intent': 'unknown'}, 'expected': {'sentiment': 'neutral', 'intent': 'help'}, 'matches': {'sentiment': False, 'intent': False}}, {'text': 'Book a table for 4 people at 7 PM tomorrow at the Italian restaurant.', 'predictions': {'intent': 'unknown'}, 'expected': {'intent': 'booking'}, 'matches': {'intent': False}}]}
+
+test_accuracy_benchmarks: PASSED
+  Duration: 0.000s
+
+test_stress_testing: FAILED
+  Duration: 0.008s
+  Error: Stress test light failed with 0.0% success rate
+
+test_memory_usage: PASSED
+  Duration: 0.000s
+  Details: {'memory_measurements': [{'batch_size': 10, 'memory_before': 0, 'memory_after': 0, 'memory_increase': 0}, {'batch_size': 50, 'memory_before': 0, 'memory_after': 0, 'memory_increase': 0}, {'batch_size': 100, 'memory_before': 0, 'memory_after': 0, 'memory_increase': 0}, {'batch_size': 200, 'memory_before': 0, 'memory_after': 0, 'memory_increase': 0}], 'memory_growth': 0, 'potential_leak': False}
+
+test_memory_usage: PASSED
+  Duration: 2.086s
+
+test_latency_distribution: PASSED
+  Duration: 0.000s
+  Details: {'latency_measurements': []}
+
+test_latency_distribution: PASSED
+  Duration: 0.011s
+
+test_failure_recovery: PASSED
+  Duration: 0.000s
+  Details: {'recovery_tests': [{'scenario': 'cache_clear_recovery', 'success': False}, {'scenario': 'config_change_recovery', 'success': False}, {'scenario': 'heavy_load_recovery', 'success': False}], 'overall_recovery': False, 'final_health': {'pipeline_status': 'unhealthy', 'timestamp': '2025-08-18T13:12:29.334479', 'components': {'error': 'NLU modules not available'}, 'metrics': {'total_requests': 875, 'successful_requests': 875, 'failed_requests': 0, 'average_processing_time': 6.749223271411909e-06, 'cache_hits': 0, 'cache_misses': 875}, 'configuration': {'parallel_processing': True, 'caching_enabled': True, 'max_workers': 4, 'timeout_seconds': 30, 'max_text_length': 10000}}}
+
+test_failure_recovery: PASSED
+  Duration: 0.019s

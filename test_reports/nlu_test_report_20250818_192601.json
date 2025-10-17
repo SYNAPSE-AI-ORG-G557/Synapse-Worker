@@ -1,0 +1,89 @@
+{
+  "overall": {
+    "accuracy": {
+      "overall_accuracy_percent": "N/A"
+    },
+    "duration": 127.4689416885376,
+    "timestamp": "20250818_192601"
+  },
+  "test_cases": [],
+  "edge_cases": [],
+  "performance": {
+    "total_requests": 9,
+    "successful_requests": 9,
+    "failed_requests": 0,
+    "average_processing_time": 2.739846935978642,
+    "cache_hits": 0,
+    "cache_misses": 9,
+    "preprocessing_enabled": true,
+    "confidence_calibration_enabled": true,
+    "low_confidence_filtered": 5,
+    "success_rate_percent": 100.0,
+    "cache_hit_rate_percent": 0.0
+  },
+  "health": {
+    "pipeline_status": "degraded",
+    "components": {
+      "intent": {
+        "status": "degraded",
+        "models": {
+          "primary_model_loaded": false,
+          "fallback_model_loaded": true,
+          "pattern_based_available": true
+        },
+        "test_result": {
+          "intent": "request_action",
+          "confidence": 0.31166666666666676
+        },
+        "performance": {
+          "total_predictions": 1,
+          "cache_hits": 0,
+          "pattern_fallbacks": 0,
+          "model_predictions": 1,
+          "failed_predictions": 0,
+          "cache_hit_rate": 0.0,
+          "model_usage_rate": 1.0,
+          "pattern_fallback_rate": 0.0,
+          "cache_info": {
+            "hits": 0,
+            "misses": 1,
+            "maxsize": 2000,
+            "currsize": 1
+          },
+          "models_loaded": true
+        },
+        "transformers_available": true,
+        "nltk_available": true
+      },
+      "entity": {
+        "status": "healthy",
+        "model_loaded": true
+      },
+      "sentiment": {
+        "status": "healthy",
+        "model_loaded": true
+      },
+      "emotion": {
+        "status": "healthy",
+        "model_loaded": true
+      }
+    },
+    "metrics": {
+      "total_requests": 0,
+      "successful_requests": 0,
+      "failed_requests": 0,
+      "average_processing_time": 0.0,
+      "cache_hits": 0,
+      "cache_misses": 0,
+      "preprocessing_enabled": true,
+      "confidence_calibration_enabled": true,
+      "low_confidence_filtered": 0
+    },
+    "accuracy_enhancements": {
+      "preprocessing_enabled": true,
+      "confidence_calibration_enabled": true,
+      "ensemble_methods_available": true,
+      "confidence_threshold": 0.4
+    }
+  }
+}

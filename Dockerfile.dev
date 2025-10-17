@@ -19,7 +19,7 @@ COPY requirements.txt .
 # Upgrade pip and install dependencies from requirements.txt
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
-
+RUN python -m spacy download en_core_web_sm
 # Copy your source code into the image
 COPY ./src /code/src
 
@@ -28,6 +28,8 @@ RUN ls -lR /code/src
 
 # Use root user (optional, but usually default in slim images)
 # USER root
+RUN mkdir -p /code/nltk_data && \
+    python -m nltk.downloader -d /code/nltk_data punkt averaged_perceptron_tagger wordnet
 
 # Default command to start celery worker, with correct app name and log level
 CMD ["celery", "-A", "src.worker:app", "worker", "--loglevel=INFO"]

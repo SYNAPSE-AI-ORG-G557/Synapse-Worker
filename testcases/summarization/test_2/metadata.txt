@@ -1,0 +1,7 @@
+Test ID: 2
+Title: Medium Text (Moderate Compression)
+Original Words: 234
+Summary Words: 234
+Compression Ratio: 0.00%
+Processing Time: 0.0006s
+Assertions: FAIL: Text not compressed or not purely extractive.

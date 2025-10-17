@@ -1,12 +1,28 @@
+# Core worker dependencies
 celery
 redis
-# worker/requirements.txt
+
+# Config & ORM
 pydantic>=2.0
-# other dependencies...
 pydantic-settings>=2.0
 alembic
 pgvector
 asyncpg
 sqlalchemy[asyncio]
+
+# Vector DB client
 qdrant-client[grpc,aio]==1.9.0
+
+# Summarization & NLP (lightweight)
+spacy
+pytextrank
+# Download the necessary spaCy language model after installing the packages
+scikit-learn
+numpy
+# Google Generative AI SDK (still useful if calling Gemini API)
 google-generativeai
+torch==2.3.1+cpu
+torchvision==0.18.1+cpu
+-f https://download.pytorch.org/whl/torch_stable.html
+transformers
+nltk

@@ -1,0 +1,7 @@
+Test ID: 4_whitespace
+Title: Empty Input Handling - Whitespace
+Original Words: 0
+Summary Words: 0
+Compression Ratio: 0.00%
+Processing Time: 0.0000s
+Assertions: PASS

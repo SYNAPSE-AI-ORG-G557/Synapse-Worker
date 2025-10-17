@@ -1,0 +1,7 @@
+Test ID: 6_empty_string
+Title: Empty Input Handling - Empty string
+Original Length: 0 chars, 0 words
+Summary Length: 0 chars, 0 words
+Compression Ratio: 0.00%
+Processing Time: 0.00 seconds
+Assertions: PASS
