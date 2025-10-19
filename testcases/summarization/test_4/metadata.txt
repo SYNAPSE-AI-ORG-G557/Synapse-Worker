@@ -1,7 +1,0 @@
-Test ID: 4
-Title: Very Long Text (Map-Reduce Compression)
-Original Length: 14909 chars, 2000 words
-Summary Length: 2682 chars, 490 words
-Compression Ratio: 75.50%
-Processing Time: 467.85 seconds
-Assertions: FAIL: Insufficient compression (75.50%)

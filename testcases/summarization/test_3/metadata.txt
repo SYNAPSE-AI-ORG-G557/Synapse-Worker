@@ -1,7 +1,0 @@
-Test ID: 3
-Title: Long Text (Aggressive Compression)
-Original Words: 847
-Summary Words: 438
-Compression Ratio: 48.29%
-Processing Time: 0.7894s
-Assertions: PASS: Text compressed and verified as extractive.
