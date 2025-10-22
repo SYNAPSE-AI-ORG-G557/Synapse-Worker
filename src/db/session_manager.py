@@ -21,29 +21,20 @@ def init_worker_db_connections(**kwargs):
 
 @asynccontextmanager
 async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
-    """Provides a transactional scope with detailed logging for debugging."""
-    print(f"[{time.time()}] GET_DB_SESSION: Attempting to get session.")
-    
+    """Provides a transactional scope with minimal logging for production."""
+    # Only log errors, not normal operations
     if not hasattr(process_local, "session_factory"):
         print(f"[{time.time()}] GET_DB_SESSION: ERROR! session_factory not found!")
         raise RuntimeError("Database session factory not initialized for this worker process.")
     
-    print(f"[{time.time()}] GET_DB_SESSION: Session factory found. Creating session...")
     session: AsyncSession = process_local.session_factory()
-    print(f"[{time.time()}] GET_DB_SESSION: Session object created. Entering 'try' block.")
     
     try:
-        print(f"[{time.time()}] GET_DB_SESSION: Yielding session to task.")
         yield session
-        print(f"[{time.time()}] GET_DB_SESSION: Task finished. Committing session.")
         await session.commit()
-        print(f"[{time.time()}] GET_DB_SESSION: Commit successful.")
-    except Exception:
-        print(f"[{time.time()}] GET_DB_SESSION: Exception in task. Rolling back session.")
+    except Exception as e:
+        print(f"[{time.time()}] GET_DB_SESSION: Exception in task. Rolling back session. Error: {e}")
         await session.rollback()
-        print(f"[{time.time()}] GET_DB_SESSION: Rollback successful.")
         raise
     finally:
-        print(f"[{time.time()}] GET_DB_SESSION: Entering 'finally' block. Closing session.")
         await session.close()
-        print(f"[{time.time()}] GET_DB_SESSION: Session closed.")
