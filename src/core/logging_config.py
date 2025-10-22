@@ -36,5 +36,11 @@ def setup_logging():
     
     root_logger.addHandler(handler)
     root_logger.setLevel(logging.INFO)
+    
+    # Reduce noise from specific loggers
+    logging.getLogger("celery.redirected").setLevel(logging.WARNING)
+    logging.getLogger("sentence_transformers").setLevel(logging.WARNING)
+    logging.getLogger("transformers").setLevel(logging.WARNING)
+    logging.getLogger("torch").setLevel(logging.WARNING)
 
     print("Structured logging configured.")
